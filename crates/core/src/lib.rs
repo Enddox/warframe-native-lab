@@ -13,6 +13,7 @@ pub mod enemy;
 pub mod optimize;
 pub mod riven;
 pub mod types;
+pub mod web_engine;
 
 pub use analytic::{AnalyticResult, evaluate_analytic, score_analytic};
 pub use build::{BuildOptions, ConfiguredBuild, configure};

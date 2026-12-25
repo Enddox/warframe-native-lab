@@ -1,0 +1,309 @@
+//! Exact port of the webapp analytical engines (`src/engines/sim.ts` and `fight.ts`).
+//!
+//! This module is intentionally additive: the existing native engine modules are untouched.
+//! It exposes the same `prepare` / `configure` / `evaluate` / `engage` pipeline as the
+//! TypeScript reference, plus a small embedded-data catalog for configuring from weapon and
+//! mod names.
+
+pub mod enemy;
+pub mod fight;
+pub mod sim;
+
+pub use fight::{
+    EngageResult, LayerParts, Layers, engage, engage_once, layer_rate_parts, layer_rates,
+    state_at as fight_state_at,
+};
+pub use sim::{
+    Config, EvalResult, PreparedBase, configure, evaluate, orderings, prepare, profile, rates_at,
+    weighted_crit_rates,
+};
+
+use serde_json::Value;
+use std::sync::OnceLock;
+
+const PRIMARY_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/primary_weapons.json"
+));
+const SECONDARY_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/secondary_weapons.json"
+));
+const MELEE_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/melee_weapons.json"
+));
+const MODS_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/mods.json"
+));
+
+fn parse_float_opt(s: &str) -> Option<f64> {
+    let t = s.trim_start();
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+        i += 1;
+    }
+    let mut digits = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        let save = i;
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            i = save;
+        }
+    }
+    t[..i].parse::<f64>().ok().filter(|x| x.is_finite())
+}
+
+fn cnum(v: Option<&Value>) -> Option<f64> {
+    match v {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()),
+        Some(Value::String(s)) => {
+            if s.is_empty() {
+                None
+            } else {
+                parse_float_opt(s)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn cfield(e: &Value, key: &str) -> Option<f64> {
+    cnum(e.get(key))
+}
+
+/// Port of the webapp `calc(entry, slot)`.
+pub fn calc_entry(e: &Value, slot: &str) -> Value {
+    let melee = slot == "Melee";
+    let cc = cfield(e, "CritChance").unwrap_or(0.0);
+    let cm = cfield(e, "CritMultiplier").unwrap_or(1.0);
+    let crit_eff = 1.0 + cc * (cm - 1.0);
+    let total = cfield(e, "TotalDamage").unwrap_or(0.0);
+    let ms = if melee {
+        1.0
+    } else {
+        cfield(e, "Multishot").unwrap_or(1.0)
+    };
+    let sc = cfield(e, "StatusChance").unwrap_or(0.0);
+    let exp_dmg = cfield(e, "AvgShotDmg").unwrap_or(total * ms * crit_eff);
+    let rate = if melee {
+        cfield(e, "FireRate").unwrap_or(0.0)
+    } else {
+        cfield(e, "EffectiveFireRate")
+            .filter(|v| *v != 0.0)
+            .or_else(|| cfield(e, "FireRate").filter(|v| *v != 0.0))
+            .unwrap_or(0.0)
+    };
+    let base_shot = if crit_eff > 0.0 { exp_dmg / crit_eff } else { exp_dmg };
+    let exp_dps = exp_dmg * rate;
+    let base_dps = base_shot * rate;
+    let procs_shot = cfield(e, "AvgProcCount").unwrap_or(sc.min(1.0) * ms);
+    let mag = if melee {
+        None
+    } else {
+        cfield(e, "Magazine").filter(|v| *v > 0.0)
+    };
+    let reload = if melee { None } else { cfield(e, "Reload") };
+    let ammo_max = if melee { None } else { cfield(e, "AmmoMax") };
+    let ammo_cost = cfield(e, "AmmoCost").filter(|v| *v != 0.0).unwrap_or(1.0);
+    let burst = if melee {
+        None
+    } else {
+        Some(cfield(e, "BurstDps").unwrap_or(exp_dps))
+    };
+    let mut sustained = if melee {
+        None
+    } else {
+        cfield(e, "SustainedDps")
+    };
+    if !melee && sustained.is_none() {
+        if let Some(m) = mag {
+            if rate != 0.0 {
+                sustained = Some(exp_dmg * m / (m / rate + reload.unwrap_or(0.0)));
+            }
+        }
+    }
+    let mut lifetime = if melee {
+        None
+    } else {
+        cfield(e, "LifetimeDmg")
+    };
+    if !melee && lifetime.is_none() {
+        if let (Some(am), Some(m)) = (ammo_max, mag) {
+            lifetime = Some(exp_dmg * (am + m) / ammo_cost);
+        }
+    }
+    let mag_dmg = mag.map(|m| exp_dmg * m);
+    serde_json::json!({
+        "total": total,
+        "cc": cc,
+        "cm": cm,
+        "sc": sc,
+        "ms": ms,
+        "rate": rate,
+        "reload": reload,
+        "mag": mag,
+        "critEff": crit_eff,
+        "expDmg": exp_dmg,
+        "baseShot": base_shot,
+        "baseDps": base_dps,
+        "expDps": exp_dps,
+        "critBonus": exp_dps - base_dps,
+        "procs": procs_shot * rate,
+        "procsShot": procs_shot,
+        "crits": cc.min(1.0) * ms * rate,
+        "burst": burst,
+        "sustained": sustained,
+        "magDmg": mag_dmg,
+        "lifetime": lifetime,
+    })
+}
+
+/// Embedded raw asset catalog used to configure the web engine by weapon/mod names.
+#[derive(Debug, Clone)]
+pub struct WebCatalog {
+    pub primary: Value,
+    pub secondary: Value,
+    pub melee: Value,
+    pub mods: Value,
+}
+
+impl WebCatalog {
+    pub fn load_embedded() -> Result<Self, String> {
+        let parse = |src: &str, name: &str| -> Result<Value, String> {
+            serde_json::from_str(src).map_err(|e| format!("no se pudo leer {name}: {e}"))
+        };
+        Ok(Self {
+            primary: parse(PRIMARY_JSON, "primary_weapons.json")?,
+            secondary: parse(SECONDARY_JSON, "secondary_weapons.json")?,
+            melee: parse(MELEE_JSON, "melee_weapons.json")?,
+            mods: parse(MODS_JSON, "mods.json")?,
+        })
+    }
+
+    fn dataset(&self, slot: &str) -> Option<&Value> {
+        match slot {
+            "Primary" => Some(&self.primary),
+            "Secondary" => Some(&self.secondary),
+            "Melee" => Some(&self.melee),
+            _ => None,
+        }
+    }
+
+    /// First attack row matching `name` in the slot dataset (matches `w.entries[0]`).
+    pub fn weapon_entry(&self, slot: &str, name: &str) -> Option<Value> {
+        let list = self.dataset(slot)?.get("weapons")?.as_array()?;
+        list.iter()
+            .find(|e| e.get("Name").and_then(Value::as_str) == Some(name))
+            .cloned()
+    }
+
+    pub fn calculate(&self, slot: &str, name: &str) -> Option<Value> {
+        let entry = self.weapon_entry(slot, name)?;
+        Some(calc_entry(&entry, slot))
+    }
+
+    /// Equivalent to `S.prepare(w.entries[0], w.m, w.slot)` for the fixture weapons.
+    pub fn prepare_weapon(&self, slot: &str, name: &str) -> Option<PreparedBase> {
+        let entry = self.weapon_entry(slot, name)?;
+        let m = calc_entry(&entry, slot);
+        Some(prepare(&entry, &m, slot))
+    }
+
+    pub fn mod_by_name(&self, name: &str) -> Option<Value> {
+        let families = self.mods.get("families")?.as_object()?;
+        for family in families.values() {
+            if let Some(arr) = family.get("mods").and_then(Value::as_array) {
+                if let Some(found) = arr
+                    .iter()
+                    .find(|m| m.get("name").and_then(Value::as_str) == Some(name))
+                {
+                    return Some(found.clone());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn mods_by_names(&self, names: &[String]) -> Result<Vec<Value>, String> {
+        let mut out = Vec::with_capacity(names.len());
+        for name in names {
+            let m = self
+                .mod_by_name(name)
+                .ok_or_else(|| format!("Missing mod {name}"))?;
+            out.push(m);
+        }
+        Ok(out)
+    }
+
+    /// Convenience: weapon name + mod names + opts -> configured build.
+    pub fn configure_weapon(
+        &self,
+        slot: &str,
+        weapon: &str,
+        mod_names: &[String],
+        opts: &Value,
+    ) -> Result<Config, String> {
+        let base = self
+            .prepare_weapon(slot, weapon)
+            .ok_or_else(|| format!("Missing weapon {slot}|{weapon}"))?;
+        let mods = self.mods_by_names(mod_names)?;
+        Ok(configure(&base, &mods, opts))
+    }
+}
+
+static CATALOG: OnceLock<Result<WebCatalog, String>> = OnceLock::new();
+
+pub fn catalog() -> Result<&'static WebCatalog, String> {
+    CATALOG
+        .get_or_init(WebCatalog::load_embedded)
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+/// Best elemental ordering by evaluated DPS (web `sim.evaluateBuild`).
+pub fn evaluate_build(
+    base: &PreparedBase,
+    mods: &[Value],
+    env: &Value,
+    opts: &Value,
+) -> Option<(Config, EvalResult, Vec<Value>)> {
+    let mut best: Option<(Config, EvalResult, Vec<Value>)> = None;
+    for ord in orderings(mods, Some(base)) {
+        let cfg = configure(base, &ord, opts);
+        let ev = evaluate(&cfg, env);
+        let sc = sim::score_of(&ev);
+        let better = match &best {
+            None => true,
+            Some((_, bev, _)) => sim::better(&sc, &sim::score_of(bev)),
+        };
+        if better {
+            best = Some((cfg, ev, ord));
+        }
+    }
+    best
+}
