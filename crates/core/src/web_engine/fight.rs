@@ -45,9 +45,9 @@ pub fn state_at(cfg: &Config, enemy: &Value, t: f64) -> FightState {
         let cold_base_rate = (l[sim::ti("Cold")] - cryo.extra_cold).max(0.0);
         let mu_cold = cold_base_rate * cold_win;
         let mu_puncture = l[pun_idx] * cold_win;
-        e_cold = sim::batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, sim::cold_bonus);
-        cold_stacks =
-            sim::batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| n);
+        e_cold =
+            sim::batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, sim::cold_bonus);
+        cold_stacks = sim::batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| n);
         frozen_prob = sim::batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| {
             if n >= 10.0 { 1.0 } else { 0.0 }
         });
@@ -180,8 +180,7 @@ pub fn layer_rate_parts(
         + flare_bonus
         + cfg.arc_plated.as_ref().map(|p| p.avg).unwrap_or(0.0);
     let f = if cfg.sum_a > 0.0 {
-        ((cfg.sum_a + cfg.b0 * (cfg.gs * st.u + additive)) / cfg.sum_a)
-            * (1.0 + mult_shiver)
+        ((cfg.sum_a + cfg.b0 * (cfg.gs * st.u + additive)) / cfg.sum_a) * (1.0 + mult_shiver)
     } else {
         1.0
     };
@@ -196,11 +195,7 @@ pub fn layer_rate_parts(
     let fortifier_mult = cfg.arc_fortifier.as_ref().map(|f| f.mult).unwrap_or(1.0);
     let proc_bonus = &cfg.proc_bonus;
 
-    let add_to = |r: &mut Layers,
-                  raw: f64,
-                  ty: &str,
-                  tru: bool,
-                  armor: bool| {
+    let add_to = |r: &mut Layers, raw: f64, ty: &str, tru: bool, armor: bool| {
         if !(raw > 0.0) {
             return;
         }
@@ -239,11 +234,16 @@ pub fn layer_rate_parts(
         } else {
             sim::exp_min(l[idx] * win, d.cap, |n| n)
         };
-        let dot_mult = if cfg.dot_mult != 0.0 { cfg.dot_mult } else { 1.0 };
+        let dot_mult = if cfg.dot_mult != 0.0 {
+            cfg.dot_mult
+        } else {
+            1.0
+        };
         let sdmg = if cfg.sdmg != 0.0 { 1.0 + cfg.sdmg } else { 1.0 };
         add_to(
             &mut dot,
-            d.k * cfg.mod_base * dot_mult
+            d.k * cfg.mod_base
+                * dot_mult
                 * (1.0 + proc_bonus[idx])
                 * avg_crit(k)
                 * stacks
@@ -259,7 +259,11 @@ pub fn layer_rate_parts(
     let blast_t = sim::dur_of(cfg, "Blast");
     if l[sim::ti("Blast")] > 0.0 && t >= blast_t {
         let idx = sim::ti("Blast");
-        let dot_mult = if cfg.dot_mult != 0.0 { cfg.dot_mult } else { 1.0 };
+        let dot_mult = if cfg.dot_mult != 0.0 {
+            cfg.dot_mult
+        } else {
+            1.0
+        };
         let sdmg = if cfg.sdmg != 0.0 { 1.0 + cfg.sdmg } else { 1.0 };
         add_to(
             &mut dot,
@@ -344,9 +348,13 @@ pub fn shield_recharge_integral(from: f64, to: f64) -> f64 {
     (prim(to) - prim(from)).max(0.0)
 }
 pub fn shield_gate_multiplier(bypass_frac: f64, leak: f64) -> f64 {
-    let b = (if bypass_frac.is_nan() { 0.0 } else { bypass_frac })
-        .max(0.0)
-        .min(1.0);
+    let b = (if bypass_frac.is_nan() {
+        0.0
+    } else {
+        bypass_frac
+    })
+    .max(0.0)
+    .min(1.0);
     b + (1.0 - b) * leak
 }
 
@@ -571,19 +579,14 @@ fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
             } else {
                 0.0
             };
-            let h1 = tox_rate * gate_span
-                + dir_rate * gate_span * leak_mult
-                + dot_rate * gate_span;
+            let h1 = tox_rate * gate_span + dir_rate * gate_span * leak_mult + dot_rate * gate_span;
             let h2 = (tox_rate + dir_rate + dot_rate) * (rem - gate_span);
             if h1 + h2 >= left_h {
                 if h1 >= left_h && h1 > 0.0 {
                     killed_at = Some(cur + gate_span * (left_h / h1));
                 } else {
-                    killed_at = Some(
-                        cur + gate_span
-                            + (rem - gate_span)
-                                * ((left_h - h1) / h2.max(1e-12)),
-                    );
+                    killed_at =
+                        Some(cur + gate_span + (rem - gate_span) * ((left_h - h1) / h2.max(1e-12)));
                 }
                 left_h = 0.0;
             } else {
@@ -620,7 +623,11 @@ fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
 }
 
 pub fn engage_once(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
-    if env.get("shieldMech").and_then(Value::as_bool).unwrap_or(false) {
+    if env
+        .get("shieldMech")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return engage_once_shield(cfg, enemy, env);
     }
     let max_t = {
@@ -750,9 +757,7 @@ fn engage_kill_stacks(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
         if !r.ttk.is_finite() {
             break;
         }
-        s = arc
-            .max
-            .min((s - (r.ttk / arc.dur).floor()).max(0.0) + 1.0);
+        s = arc.max.min((s - (r.ttk / arc.dur).floor()).max(0.0) + 1.0);
     }
     let start = hist.len().saturating_sub(20);
     let tail = &hist[start..];

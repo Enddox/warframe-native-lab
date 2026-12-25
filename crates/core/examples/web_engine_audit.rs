@@ -34,10 +34,7 @@ fn main() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let cat = WebCatalog::load_embedded()?;
     let enemy = root.get("enemy").cloned().ok_or("missing enemy")?;
-    let enemy_armor = enemy
-        .get("armor")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
+    let enemy_armor = enemy.get("armor").and_then(Value::as_f64).unwrap_or(0.0);
     let cases = root
         .get("engineCases")
         .and_then(Value::as_array)
@@ -95,7 +92,10 @@ fn main() -> Result<(), String> {
             .unwrap_or_default();
         let mods = cat.mods_by_names(&mod_names)?;
         let arcane = c.get("arcane").cloned().unwrap_or(Value::Null);
-        let extra = c.get("opts").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let extra = c
+            .get("opts")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         let opts = merge_fixture_opts(&arcane, &extra);
         let cfg = configure(&base, &mods, &opts);
         let ev = engage(&cfg, &enemy, &serde_json::json!({ "T": 60.0 }));

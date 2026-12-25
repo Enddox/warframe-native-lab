@@ -3,7 +3,7 @@
 //! This module intentionally mirrors the TypeScript implementation formula by formula,
 //! using `serde_json::Value` for the dynamic weapon/mod/opts records.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const TYPES: [&str; 18] = [
@@ -367,10 +367,7 @@ pub fn crit_stack_stats(x: f64, n: usize, bonus: f64) -> (f64, f64) {
     let f = p - i;
     let a = enervate_exact(i * STEP, n, bonus);
     let b2 = enervate_exact((i + 1.0).min(400.0) * STEP, n, bonus);
-    (
-        a.0 + (b2.0 - a.0) * f,
-        a.1 + (b2.1 - a.1) * f,
-    )
+    (a.0 + (b2.0 - a.0) * f, a.1 + (b2.1 - a.1) * f)
 }
 
 pub fn crit_stack_avg(x: f64, n: usize, bonus: f64) -> f64 {
@@ -421,14 +418,22 @@ pub fn duration_scales(k: &str) -> bool {
 pub fn dur_of(cfg: &Config, k: &str) -> f64 {
     base_duration(k)
         * if duration_scales(k) {
-            if cfg.dur_mult != 0.0 { cfg.dur_mult } else { 1.0 }
+            if cfg.dur_mult != 0.0 {
+                cfg.dur_mult
+            } else {
+                1.0
+            }
         } else {
             1.0
         }
 }
 pub fn ticks_of(cfg: &Config, k: &str) -> f64 {
     let m = if duration_scales(k) {
-        if cfg.dur_mult != 0.0 { cfg.dur_mult } else { 1.0 }
+        if cfg.dur_mult != 0.0 {
+            cfg.dur_mult
+        } else {
+            1.0
+        }
     } else {
         1.0
     };
@@ -444,11 +449,36 @@ pub struct DotInfo {
 }
 pub fn dot_info(k: &str) -> Option<DotInfo> {
     match k {
-        "Slash" => Some(DotInfo { k: 0.35, delay: 1.0, cap: f64::INFINITY, armor: false }),
-        "Heat" => Some(DotInfo { k: 0.5, delay: 1.0, cap: f64::INFINITY, armor: true }),
-        "Toxin" => Some(DotInfo { k: 0.5, delay: 1.0, cap: f64::INFINITY, armor: true }),
-        "Electricity" => Some(DotInfo { k: 0.5, delay: 0.0, cap: f64::INFINITY, armor: true }),
-        "Gas" => Some(DotInfo { k: 0.5, delay: 0.0, cap: 10.0, armor: true }),
+        "Slash" => Some(DotInfo {
+            k: 0.35,
+            delay: 1.0,
+            cap: f64::INFINITY,
+            armor: false,
+        }),
+        "Heat" => Some(DotInfo {
+            k: 0.5,
+            delay: 1.0,
+            cap: f64::INFINITY,
+            armor: true,
+        }),
+        "Toxin" => Some(DotInfo {
+            k: 0.5,
+            delay: 1.0,
+            cap: f64::INFINITY,
+            armor: true,
+        }),
+        "Electricity" => Some(DotInfo {
+            k: 0.5,
+            delay: 0.0,
+            cap: f64::INFINITY,
+            armor: true,
+        }),
+        "Gas" => Some(DotInfo {
+            k: 0.5,
+            delay: 0.0,
+            cap: 10.0,
+            armor: true,
+        }),
         _ => None,
     }
 }
@@ -507,9 +537,7 @@ pub fn beam_profile(entry: &Value) -> Option<BeamProfile> {
         ("Convectrix", "Alt-Fire") => Some(0.80),
         _ => None,
     };
-    let rs = ramp_override
-        .or_else(|| ramp_start(name))
-        .unwrap_or(0.20);
+    let rs = ramp_override.or_else(|| ramp_start(name)).unwrap_or(0.20);
     Some(BeamProfile {
         ramp_start: rs,
         ramp_time: if name == "Basmu" { 0.5 } else { 0.6 },
@@ -521,9 +549,7 @@ pub fn beam_profile(entry: &Value) -> Option<BeamProfile> {
 }
 
 pub fn beam_ramp_at(beam: &BeamProfile, elapsed: f64) -> f64 {
-    (beam.ramp_start
-        + (1.0 - beam.ramp_start) * elapsed.max(0.0) / beam.ramp_time)
-        .min(1.0)
+    (beam.ramp_start + (1.0 - beam.ramp_start) * elapsed.max(0.0) / beam.ramp_time).min(1.0)
 }
 
 /* ---------- preparation ---------- */
@@ -633,7 +659,10 @@ fn combo_name(a: &str, b: &str) -> String {
     .to_string()
 }
 
-pub fn element_outcome(mod_els: &[ElementAmount], native_els: &[ElementAmount]) -> Vec<ElementResult> {
+pub fn element_outcome(
+    mod_els: &[ElementAmount],
+    native_els: &[ElementAmount],
+) -> Vec<ElementResult> {
     let mut order: Vec<String> = Vec::new();
     let mut amt = [0.0_f64; 18];
     let mut bon = [0.0_f64; 18];
@@ -837,6 +866,90 @@ pub struct ForceProcCfg {
     pub on_crit: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GalvRule {
+    pub dur: f64,
+    pub max: f64,
+    pub per: f64,
+}
+
+/// Snapshot of the webapp `dynamic` object (`configure()` -> `cfg.dyn`) consumed by
+/// `combat.ts` / the event engine. Purely additive: derived with the same expressions.
+#[derive(Debug, Clone, Default)]
+pub struct DynConfig {
+    pub p_base: f64,
+    pub allow_ms: bool,
+    pub ms0: f64,
+    pub ms_base: f64,
+    pub galv_ms: Option<GalvRule>,
+    pub galv_cc: Option<GalvRule>,
+    pub galv_cd: Option<GalvRule>,
+    pub galv_sc: Option<GalvRule>,
+    pub galv_gs: Option<GalvRule>,
+    pub cc_static: f64,
+    pub cc_wp_static: f64,
+    pub cm_static: f64,
+    pub sc_static_pct: f64,
+    pub gs_static: f64,
+    pub sc0: f64,
+    pub cc0: f64,
+    pub cm0: f64,
+    pub cc_per_galv: f64,
+    pub cm_per_galv: f64,
+    pub sc_per_galv: f64,
+    pub gs_per_galv: f64,
+    pub ms_per_galv: f64,
+    pub reload_denom_base: f64,
+    pub reload_base: f64,
+    pub ammo_base: f64,
+    pub mag_capacity: Option<f64>,
+    pub ammo_eff_static: f64,
+    pub dmg_b: f64,
+    pub no_mag_bonus: bool,
+    pub melee: bool,
+    pub battery: bool,
+    pub arc_proc_set: Option<ProcSetArc>,
+    pub arc_voltage: Option<VoltageArc>,
+    pub arc_crux: Option<CruxArc>,
+    pub arc_flare: Option<FlareArc>,
+    pub arc_chip: Option<ChipflipArc>,
+    pub arc_plated: Option<PlatedArc>,
+    pub arc_next_shot: Option<NextShotArc>,
+    pub arc_duplicate_chance: f64,
+    pub doughty_rank: f64,
+    pub puncture_share: f64,
+    pub flare_expected: f64,
+}
+
+fn galv_rule_for(mods: &[Value], rules: &[(&str, f64, f64, f64)]) -> Option<GalvRule> {
+    for m in mods {
+        let name = get_str(m, "name").unwrap_or("");
+        for (n, max, per, dur) in rules {
+            if name == *n {
+                return Some(GalvRule {
+                    dur: *dur,
+                    max: *max,
+                    per: *per,
+                });
+            }
+        }
+    }
+    None
+}
+
+fn galv_rule_sum(mods: &[Value], rules: &[(&str, f64, f64, f64)]) -> f64 {
+    let mut full = 0.0;
+    for m in mods {
+        let name = get_str(m, "name").unwrap_or("");
+        for (n, max, per, _dur) in rules {
+            if name == *n {
+                full += max * per;
+            }
+        }
+    }
+    full
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub a: [f64; 18],
@@ -914,6 +1027,8 @@ pub struct Config {
     pub arc_ammo_eff: f64,
     pub mods: Vec<Value>,
     pub elem_result: Vec<ElementResult>,
+    pub melee: bool,
+    pub dyn_cfg: DynConfig,
 }
 
 #[derive(Default)]
@@ -967,11 +1082,7 @@ fn compute_cycle(
     let mut m = None;
     let mut rel = None;
     let mut eff = rate;
-    if !base.melee
-        && reload_ok
-        && base.mag0.map_or(false, |v| v != 0.0)
-        && rate > 0.0
-    {
+    if !base.melee && reload_ok && base.mag0.map_or(false, |v| v != 0.0) && rate > 0.0 {
         let mag0 = base.mag0.unwrap_or(0.0);
         let ammo_cost = ammo_base * (1.0 - ammo_eff).max(0.25);
         let effective_mag = mag0 * (1.0 + b.mag) / ammo_cost;
@@ -1020,7 +1131,11 @@ fn forced_event_at(cfg: &Config, ty: &str, pc: f64) -> f64 {
 }
 
 pub fn tau_mult_at(cfg: &Config, t: f64) -> f64 {
-    let c = if cfg.tau_active { cfg.lam_nat[ti("Tau")] } else { 0.0 };
+    let c = if cfg.tau_active {
+        cfg.lam_nat[ti("Tau")]
+    } else {
+        0.0
+    };
     if !(c > 0.0) {
         return 1.0;
     }
@@ -1229,7 +1344,11 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         "critStacks" => {
             let bonus = or_num(sa, "bonus", 0.1);
             let reset = or_num(sa, "reset", 1.0).max(1.0) as usize;
-            arc_crit = Some(CritStacks { name: arc_name.clone(), bonus, reset });
+            arc_crit = Some(CritStacks {
+                name: arc_name.clone(),
+                bonus,
+                reset,
+            });
         }
         "flatOnProc" => arc_flat = get_num(sa, "flat"),
         "flareStacks" => {
@@ -1274,7 +1393,10 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         "shiver" => {
             arc_shiver = Some(ShiverArc {
                 per: or_num(sa, "per", 0.45),
-                mult: sa.get("mult").map(|v| v.as_bool().unwrap_or(false)).unwrap_or(false),
+                mult: sa
+                    .get("mult")
+                    .map(|v| v.as_bool().unwrap_or(false))
+                    .unwrap_or(false),
             });
         }
         "baseDamage" => flat_base = get_num(sa, "flatBase"),
@@ -1317,7 +1439,10 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         "killStacks" => {
             arc_headshot_bonus = get_num(sa, "headshotBonus");
             b.rl += get_num(sa, "rl");
-            let melee_only = sa.get("meleeOnly").and_then(Value::as_bool).unwrap_or(false);
+            let melee_only = sa
+                .get("meleeOnly")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             if !melee_only {
                 arc = Some(KillStacksArc {
                     name: arc_name.clone(),
@@ -1559,7 +1684,11 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
     }
 
     let rate = (base.rate0 * (1.0 + b.fr)).max(0.0);
-    let ammo_base = if base.ammo_base != 0.0 { base.ammo_base } else { 1.0 };
+    let ammo_base = if base.ammo_base != 0.0 {
+        base.ammo_base
+    } else {
+        1.0
+    };
     let reload_ok = !matches!(opts.get("reload"), Some(Value::Bool(false)));
     let weak_rate = get_num(opts, "weakRate");
     let weak_mult = or_num(opts, "weakMult", 3.0);
@@ -1599,12 +1728,25 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
 
     let mut doughty_bonus = 0.0;
     if arc_doughty_rank != 0.0 {
-        let share = if sum_a > 0.0 { a[ti("Puncture")] / sum_a } else { 0.0 };
-        doughty_bonus = 50.0_f64.min(js_round(share * (p * 100.0) * 0.1 * arc_doughty_rank * 10.0) / 10.0);
+        let share = if sum_a > 0.0 {
+            a[ti("Puncture")] / sum_a
+        } else {
+            0.0
+        };
+        doughty_bonus =
+            50.0_f64.min(js_round(share * (p * 100.0) * 0.1 * arc_doughty_rank * 10.0) / 10.0);
     }
     if let Some(mut v) = arc_voltage.clone() {
         for _it in 0..30 {
-            let cycle = compute_cycle(base, &b, reload_ok, rate, ammo_base, arc_ammo_eff, v.stacks * v.per_rl);
+            let cycle = compute_cycle(
+                base,
+                &b,
+                reload_ok,
+                rate,
+                ammo_base,
+                arc_ammo_eff,
+                v.stacks * v.per_rl,
+            );
             let lam_elec = cycle.r * p_pellets * p * w[ti("Electricity")];
             let stk = shared_stacks(lam_elec, v.dur, v.cap);
             let next_p = if base.melee {
@@ -1612,7 +1754,15 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
             } else {
                 base.ms0 * (1.0 + b.ms + if allow_ms { stk * v.per_ms } else { 0.0 })
             };
-            let next_cycle = compute_cycle(base, &b, reload_ok, rate, ammo_base, arc_ammo_eff, stk * v.per_rl);
+            let next_cycle = compute_cycle(
+                base,
+                &b,
+                reload_ok,
+                rate,
+                ammo_base,
+                arc_ammo_eff,
+                stk * v.per_rl,
+            );
             let diff = (next_p - p_pellets).abs() + (next_cycle.r - cycle.r).abs();
             v.stacks = stk;
             p_pellets = next_p;
@@ -1634,7 +1784,8 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
                 base.ms0 * (1.0 + b.ms + if allow_ms { stk * ps.per_ms } else { 0.0 })
             };
             let next_cyc = compute_cycle(base, &b, reload_ok, rate, ammo_base, arc_ammo_eff, 0.0);
-            let diff = (next_p - p_pellets).abs() + (stk - stacks).abs() + (next_cyc.r - cyc.r).abs();
+            let diff =
+                (next_p - p_pellets).abs() + (stk - stacks).abs() + (next_cyc.r - cyc.r).abs();
             stacks = stk;
             p_pellets = next_p;
             cyc = next_cyc;
@@ -1690,9 +1841,8 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
             }
             s
         };
-        let trig = |p0: f64| -> f64 {
-            (1.0 - n_frac) * ge3(n_base, p0) + n_frac * ge3(n_base + 1.0, p0)
-        };
+        let trig =
+            |p0: f64| -> f64 { (1.0 - n_frac) * ge3(n_base, p0) + n_frac * ge3(n_base + 1.0, p0) };
         let wr = weak_rate;
         let p_head = trig(wr);
         let p_tail = trig(1.0 - wr);
@@ -1745,9 +1895,8 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
             }
         };
         let wr = weak_rate;
-        arc_duplicate_factor = 1.0
-            + arc_duplicate_chance
-                * ((1.0 - wr) * p_tier1(cc) + wr * p_tier1(cc_wp));
+        arc_duplicate_factor =
+            1.0 + arc_duplicate_chance * ((1.0 - wr) * p_tier1(cc) + wr * p_tier1(cc_wp));
     }
     let arc_output_mult = arc_duplicate_factor * arc_next_factor;
     let dot_mult = if base.beam.is_some() { p_pellets } else { 1.0 };
@@ -1772,7 +1921,11 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
 
     let wp_mult = (weak_mult + 1.5 * b.wpd) * (1.0 + arc_headshot_bonus);
     let has_puncture = base.share[ti("Puncture")] > 0.0;
-    let pun_bonus = if has_puncture { puncture_cc(p_max, p_max) } else { 0.0 };
+    let pun_bonus = if has_puncture {
+        puncture_cc(p_max, p_max)
+    } else {
+        0.0
+    };
     let wr = weak_rate;
     let p_crit = (1.0 - wr) * hit_crit_prob(cc + pun_bonus, arc_crit.as_ref())
         + wr * hit_crit_prob(cc_wp + pun_bonus, arc_crit.as_ref());
@@ -1903,8 +2056,7 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         } else {
             let n_floor = (p + 1e-9).floor();
             let n_frac = p - n_floor;
-            let p_no_heat_pellet =
-                (1.0 - w_heat).powf(n_floor) * (1.0 - n_frac * w_heat);
+            let p_no_heat_pellet = (1.0 - w_heat).powf(n_floor) * (1.0 - n_frac * w_heat);
             p_heat_shot = 1.0 - p_no_heat_pellet.powf(p_pellets);
         }
         afl.trigger_rate = r * p_heat_shot;
@@ -1937,6 +2089,112 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         crit_stack_avg(cc, ac.reset, ac.bonus)
     } else {
         cc
+    };
+
+    // --- dynamic snapshot (mirrors sim.ts `const dynamic = {...}` used by combat.ts) ---
+    let galv_ms_rules = [
+        ("Galvanized Chamber", 5.0, 0.3, 20.0),
+        ("Galvanized Hell", 4.0, 0.3, 20.0),
+        ("Galvanized Diffusion", 4.0, 0.3, 20.0),
+    ];
+    let galv_cc_rules = [
+        ("Galvanized Crosshairs", 5.0, 0.4, 12.0),
+        ("Galvanized Scope", 5.0, 0.4, 12.0),
+    ];
+    let galv_cd_rules = [("Galvanized Steel", 4.0, 0.3, 20.0)];
+    let galv_sc_rules = [("Galvanized Elementalist", 4.0, 0.3, 20.0)];
+    let galv_gs_rules = [
+        ("Galvanized Shot", 3.0, 0.4, 14.0),
+        ("Galvanized Aptitude", 2.0, 0.4, 20.0),
+        ("Galvanized Savvy", 2.0, 0.4, 20.0),
+    ];
+    let galv_ms_rule = galv_rule_for(mods, &galv_ms_rules);
+    let galv_cc_rule = galv_rule_for(mods, &galv_cc_rules);
+    let galv_cd_rule = galv_rule_for(mods, &galv_cd_rules);
+    let galv_sc_rule = galv_rule_for(mods, &galv_sc_rules);
+    let galv_gs_rule = galv_rule_for(mods, &galv_gs_rules);
+    let galv_ms_full = galv_rule_sum(mods, &galv_ms_rules);
+    let galv_cc_full = galv_rule_sum(mods, &galv_cc_rules);
+    let galv_cd_full = galv_rule_sum(mods, &galv_cd_rules);
+    let galv_sc_full = galv_rule_sum(mods, &galv_sc_rules);
+    let galv_gs_full = galv_rule_sum(mods, &galv_gs_rules);
+    let cm0_d = base.cm0;
+    let cc0_d = base.cc0;
+    let cm_static = cm0_d * (1.0 + b.cd + arc_add_cd) + doughty_bonus
+        - cm0_d * galv_cd_full
+        - arc_proc_set
+            .as_ref()
+            .map(|ps| cm0_d * ps.stacks * ps.per_cd)
+            .unwrap_or(0.0);
+    let cc_static = cc0_d * (1.0 + b.cc + arc_add_crit) - cc0_d * galv_cc_full;
+    let cc_wp_static =
+        cc0_d * (1.0 + b.cc + b.wpcc + arc_add_crit + arc_weak_crit) - cc0_d * galv_cc_full;
+    let sc_static_pct = b.sc
+        - galv_sc_full
+        - arc_crux
+            .as_ref()
+            .map(|c| c.stacks * c.per_sc)
+            .unwrap_or(0.0);
+    let gs_static = b.gs - galv_gs_full;
+    let p_base = if base.melee {
+        1.0
+    } else {
+        base.ms0 * (1.0 + if locks_ms { 0.0 } else { b.ms - galv_ms_full })
+    };
+    let static_ammo_eff = if ak == "ammoEfficiency" {
+        get_num(sa, "ammoEff")
+    } else {
+        0.0
+    };
+    let dyn_cfg = DynConfig {
+        p_base,
+        allow_ms: !locks_ms,
+        ms0: if base.ms0 != 0.0 { base.ms0 } else { 1.0 },
+        ms_base: p_base,
+        galv_ms: galv_ms_rule,
+        galv_cc: galv_cc_rule,
+        galv_cd: galv_cd_rule,
+        galv_sc: galv_sc_rule,
+        galv_gs: galv_gs_rule,
+        cc_static,
+        cc_wp_static,
+        cm_static,
+        sc_static_pct,
+        gs_static,
+        sc0: base.sc0,
+        cc0: cc0_d,
+        cm0: cm0_d,
+        cc_per_galv: cc0_d * galv_cc_rule.map(|r| r.per).unwrap_or(0.0),
+        cm_per_galv: cm0_d * galv_cd_rule.map(|r| r.per).unwrap_or(0.0),
+        sc_per_galv: galv_sc_rule.map(|r| r.per).unwrap_or(0.0),
+        gs_per_galv: galv_gs_rule.map(|r| r.per).unwrap_or(0.0),
+        ms_per_galv: galv_ms_rule.map(|r| r.per).unwrap_or(0.0),
+        reload_denom_base: 1.0 + b.rl,
+        reload_base: base.reload0.unwrap_or(0.0),
+        ammo_base,
+        mag_capacity: base
+            .mag0
+            .map(|m0| js_round(m0 * (1.0 + b.mag)).max(1.0)),
+        ammo_eff_static: static_ammo_eff,
+        dmg_b: b.dmg,
+        no_mag_bonus: base.no_mag_bonus,
+        melee: base.melee,
+        battery: base.battery,
+        arc_proc_set: arc_proc_set.clone(),
+        arc_voltage: arc_voltage.clone(),
+        arc_crux: arc_crux.clone(),
+        arc_flare: arc_flare.clone(),
+        arc_chip: arc_chip.clone(),
+        arc_plated: arc_plated.clone(),
+        arc_next_shot: arc_next_shot.clone(),
+        arc_duplicate_chance,
+        doughty_rank: arc_doughty_rank,
+        puncture_share: if sum_a > 0.0 {
+            a[ti("Puncture")] / sum_a
+        } else {
+            0.0
+        },
+        flare_expected: arc_flare.as_ref().map(|f| f.stacks * f.per).unwrap_or(0.0),
     };
 
     Config {
@@ -2015,6 +2273,11 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         arc_ammo_eff,
         mods: mods.to_vec(),
         elem_result,
+        // NOTE: `sim.ts` `configure()` does not return a root `melee` property; `combat.ts`
+        // reads `cfg.melee` (undefined/falsy) while the real flag lives in `cfg.dyn.melee`.
+        // Keep this falsy to reproduce the reference event engine bit-for-bit.
+        melee: false,
+        dyn_cfg,
     }
 }
 
@@ -2031,16 +2294,18 @@ pub fn rates_at(cfg: &Config, t: f64) -> [f64; 18] {
         }
         return out;
     }
-    let tau = if cfg.tau_active { tau_mult_at(cfg, t) } else { 1.0 };
+    let tau = if cfg.tau_active {
+        tau_mult_at(cfg, t)
+    } else {
+        1.0
+    };
     let p_max = cfg.p_max;
     let punc_idx = ti("Puncture");
     let punc_rate = cfg.lam_nat[punc_idx] * tau + cfg.base_extra[punc_idx];
     let e_pun = if punc_rate > 0.0 {
-        exp_min(
-            punc_rate * t.min(dur_of(cfg, "Puncture")),
-            p_max,
-            |n| puncture_cc(n, p_max),
-        )
+        exp_min(punc_rate * t.min(dur_of(cfg, "Puncture")), p_max, |n| {
+            puncture_cc(n, p_max)
+        })
     } else {
         0.0
     };
@@ -2064,7 +2329,11 @@ pub fn weighted_crit_rates(cfg: &Config, t: f64, e_pun: f64, crit_e: f64) -> [f6
         }
         return out;
     }
-    let tau = if cfg.tau_active { tau_mult_at(cfg, t) } else { 1.0 };
+    let tau = if cfg.tau_active {
+        tau_mult_at(cfg, t)
+    } else {
+        1.0
+    };
     let pc = p_crit_at(cfg, e_pun);
     let m_cond = if pc > 1e-12 {
         1.0 + (crit_e - 1.0) / pc
@@ -2119,8 +2388,7 @@ pub fn state_at_analytic(cfg: &Config, armor: f64, t: f64) -> AnalyticState {
         let mu_cold = cold_base_rate * cold_win;
         let mu_puncture = l[pun_idx] * cold_win;
         e_cold = batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, cold_bonus);
-        cold_stacks =
-            batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| n);
+        cold_stacks = batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| n);
         frozen_prob = batch_stack_expectation(mu_cold, mu_puncture, cryo.stacks, 10.0, |n| {
             if n >= 10.0 { 1.0 } else { 0.0 }
         });
@@ -2169,7 +2437,11 @@ pub fn state_at_analytic(cfg: &Config, armor: f64, t: f64) -> AnalyticState {
         cold_stacks,
         frozen_prob,
         e_corr: exp_min(mu_corr, 10.0, corr_strip),
-        tau_mult: if cfg.tau_active { tau_mult_at(cfg, t) } else { 1.0 },
+        tau_mult: if cfg.tau_active {
+            tau_mult_at(cfg, t)
+        } else {
+            1.0
+        },
     }
 }
 
@@ -2224,8 +2496,7 @@ pub fn dps_at(cfg: &Config, armor: f64, t: f64, want_detail: bool) -> DpsOut {
         0.0
     } + cfg.arc_plated.as_ref().map(|p| p.avg).unwrap_or(0.0);
     let f_at = if cfg.sum_a > 0.0 {
-        ((cfg.sum_a + cfg.b0 * (cfg.gs * s.u + additive)) / cfg.sum_a)
-            * (1.0 + mult_shiver)
+        ((cfg.sum_a + cfg.b0 * (cfg.gs * s.u + additive)) / cfg.sum_a) * (1.0 + mult_shiver)
     } else {
         1.0
     };
@@ -2377,10 +2648,7 @@ pub fn evaluate(cfg: &Config, env: &Value) -> EvalResult {
         crit_direct: cfg.base_crit_eff,
         ..Default::default()
     };
-    let detail = env
-        .get("detail")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let detail = env.get("detail").and_then(Value::as_bool).unwrap_or(false);
     if detail {
         let sv = dps_at(cfg, armor, 1e6, true);
         res.steady_direct = Some(sv.direct);
@@ -2523,11 +2791,7 @@ pub fn orderings(mods: &[Value], base: Option<&PreparedBase>) -> Vec<Vec<Value>>
                 Some(i) => i,
                 None => continue,
             };
-            let mut rest: Vec<usize> = ord
-                .iter()
-                .copied()
-                .filter(|i| i != pm)
-                .collect();
+            let mut rest: Vec<usize> = ord.iter().copied().filter(|i| i != pm).collect();
             let at = rest
                 .iter()
                 .position(|i| has_phys_mod(&mods[*i]))

@@ -65,7 +65,10 @@ fn web_engine_matches_the_five_engine_cases() {
             .unwrap_or_default();
         let mods = cat.mods_by_names(&mod_names).expect("mods");
         let arcane = c.get("arcane").cloned().unwrap_or(Value::Null);
-        let extra = c.get("opts").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let extra = c
+            .get("opts")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
         let opts = merge_fixture_opts(&arcane, &extra);
         let cfg = configure(&base, &mods, &opts);
         let ev = engage(&cfg, &enemy, &serde_json::json!({ "T": 60.0 }));

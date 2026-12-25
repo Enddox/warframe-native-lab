@@ -1,7 +1,7 @@
 //! Enemy level-scaling helpers ported from `warframe-autobuild/src/engines/enemy.ts`.
 
 use crate::web_engine::sim::{get_num, get_str, js_round, vnum};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 const K: f64 = 0.4472135954999579; // sqrt(5) / 5
 const G: f64 = 10.7332;

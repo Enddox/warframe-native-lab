@@ -5,10 +5,16 @@
 //! TypeScript reference, plus a small embedded-data catalog for configuring from weapon and
 //! mod names.
 
+pub mod combat;
 pub mod enemy;
 pub mod fight;
 pub mod sim;
 
+pub use combat::{
+    discrete_once, discrete_sustained, engage_discrete, engage_discrete_once, fight_sim,
+    run_fight_sim, BuffExt, DiscreteResult, FightSimResult, ReloadEvent, Rng, Trace, TraceDamage,
+    TraceSummary,
+};
 pub use fight::{
     EngageResult, LayerParts, Layers, engage, engage_once, layer_rate_parts, layer_rates,
     state_at as fight_state_at,
@@ -118,7 +124,11 @@ pub fn calc_entry(e: &Value, slot: &str) -> Value {
             .or_else(|| cfield(e, "FireRate").filter(|v| *v != 0.0))
             .unwrap_or(0.0)
     };
-    let base_shot = if crit_eff > 0.0 { exp_dmg / crit_eff } else { exp_dmg };
+    let base_shot = if crit_eff > 0.0 {
+        exp_dmg / crit_eff
+    } else {
+        exp_dmg
+    };
     let exp_dps = exp_dmg * rate;
     let base_dps = base_shot * rate;
     let procs_shot = cfield(e, "AvgProcCount").unwrap_or(sc.min(1.0) * ms);
