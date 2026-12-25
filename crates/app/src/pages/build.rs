@@ -214,6 +214,8 @@ fn enemy_panel(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut BuildForm) -> boo
     });
     ui.horizontal_wrapped(|ui| {
         changed |= weak_selector(ui, "build_weak_sel", &mut form.weak);
+    });
+    ui.horizontal_wrapped(|ui| {
         changed |= ui.checkbox(&mut form.cond, "Mods condicionales").changed();
         changed |= ui
             .checkbox(&mut form.reload, "Incluir tiempo de recarga")
@@ -480,6 +482,7 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
         );
         ui.add_space(4.0);
         if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
+            ui.label(RichText::new("Arcano").strong().color(TEXT));
             let arc_changed = arcane_slot(
                 ui,
                 "build",
@@ -1372,47 +1375,38 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
         }
     });
     ui.add_space(4.0);
-    egui::Grid::new("build_result_tiles")
-        .num_columns(3)
-        .spacing(egui::vec2(8.0, 8.0))
-        .show(ui, |ui| {
-            stat_tile(
-                ui,
-                "DPS analítico",
-                &fmt_num(analysis.analytic.dps, 0),
-                CYAN,
-            );
-            stat_tile(
-                ui,
-                "DPS directo",
-                &fmt_num(analysis.analytic.direct, 0),
-                GOLD,
-            );
-            stat_tile(ui, "DPS DoT", &fmt_num(analysis.analytic.dot, 0), ACCENT);
-            ui.end_row();
-            stat_tile(
-                ui,
-                "TTK determinista",
-                &fmt_ttk(analysis.deterministic.ttk, analysis.deterministic.capped),
-                TEXT,
-            );
-            let mc_ttk = analysis.monte_carlo.steady_ttk;
-            stat_tile(
-                ui,
-                "TTK Monte Carlo",
-                &mc_ttk
-                    .map(|t| fmt_ttk(t, false))
-                    .unwrap_or_else(|| "—".to_owned()),
-                GREEN,
-            );
-            stat_tile(
-                ui,
-                "Análisis",
-                &format!("{:.0} ms", analysis.elapsed_ms),
-                MUTED,
-            );
-            ui.end_row();
+    // Tile grid adapts to the result column width (3 columns on wide windows, 2/1 on narrow
+    // logical widths) instead of overflowing the card.
+    let mc_ttk = analysis.monte_carlo.steady_ttk;
+    let tiles: [(&str, String, egui::Color32); 6] = [
+        ("DPS analítico", fmt_num(analysis.analytic.dps, 0), CYAN),
+        ("DPS directo", fmt_num(analysis.analytic.direct, 0), GOLD),
+        ("DPS DoT", fmt_num(analysis.analytic.dot, 0), ACCENT),
+        (
+            "TTK determinista",
+            fmt_ttk(analysis.deterministic.ttk, analysis.deterministic.capped),
+            TEXT,
+        ),
+        (
+            "TTK Monte Carlo",
+            mc_ttk
+                .map(|t| fmt_ttk(t, false))
+                .unwrap_or_else(|| "—".to_owned()),
+            GREEN,
+        ),
+        ("Análisis", format!("{:.0} ms", analysis.elapsed_ms), MUTED),
+    ];
+    let spacing = ui.spacing().item_spacing.x;
+    let tile_w = 145.0;
+    let per_row =
+        (((ui.available_width() + spacing) / (tile_w + spacing)).floor() as usize).clamp(1, 3);
+    for row in tiles.chunks(per_row) {
+        ui.horizontal(|ui| {
+            for (label, value, color) in row {
+                stat_tile(ui, label, value, *color);
+            }
         });
+    }
     ui.add_space(6.0);
 
     if let Some(info) = &res.exh {
@@ -2277,6 +2271,67 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
     fight_panel(ui, app, res, outcome, fight_running);
 }
 
+fn result_content(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
+    let loading = app.build.loading;
+    let elapsed = app.elapsed_secs(app.build.started);
+    if let Some(outcome) = app.build.result.clone() {
+        result_view(ui, cat, app, &outcome);
+    } else if loading {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Optimizando build y simulando…")
+                        .size(15.0)
+                        .color(GOLD),
+                );
+                ui.label(RichText::new(format!("{elapsed:.1} s")).color(MUTED));
+            });
+            if let Some(p) = app.build.exhaustive_progress {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::ProgressBar::new(p.fraction.clamp(0.0, 1.0) as f32)
+                        .text(format!("{:.0}%", p.fraction * 100.0)),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} combinaciones probadas · pool {} de {} mods · {} huecos · {} s{}",
+                        fmt_num(p.tested as f64, 0),
+                        p.pool,
+                        p.lib,
+                        p.r,
+                        fmt_num(p.elapsed, 0),
+                        p.eta
+                            .map(|e| format!(" · ~{} s restantes", fmt_num(e, 0)))
+                            .unwrap_or_default()
+                    ))
+                    .size(11.5)
+                    .color(MUTED),
+                );
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("El motor exacto busca los mejores mods con haz analítico, el simulador determinista criba las finalistas y la carrera Monte Carlo decide la ganadora con tiradas reales. Después se ejecuta el análisis determinista y Monte Carlo de la build elegida.").size(12.0).color(MUTED));
+        });
+    } else if let Some(err) = &app.build.error {
+        card(ui, |ui| {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        });
+    } else {
+        card(ui, |ui| {
+            ui.label(
+                RichText::new("Aún no hay resultados")
+                    .size(15.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new("Elige arma, enemigo y opciones a la izquierda y pulsa «Optimizar y simular». La build ganadora aparecerá aquí con DPS analítico/directo/DoT, TTK determinista y Monte Carlo, los mods elegidos, estadísticas, reparto de daño y estados esperados.").color(MUTED));
+            ui.add_space(4.0);
+            ui.label(RichText::new("El cálculo usa el port nativo exacto del motor web y se ejecuta en hilos nativos; puedes seguir moviendo la ventana mientras trabaja.").size(11.5).color(MUTED));
+        });
+    }
+}
+
 pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     let Some(cat) = app.web else {
         ui.add_space(12.0);
@@ -2288,13 +2343,11 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
         });
         return;
     };
-    let loading = app.build.loading;
-    let elapsed = app.elapsed_secs(app.build.started);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("Build optimizer").size(24.0).color(TEXT));
                 ui.label(
                     RichText::new(
@@ -2304,78 +2357,29 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
             });
             ui.add_space(6.0);
-            let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
-            ui.columns(2, |cols| {
-                egui::ScrollArea::vertical()
-                    .id_salt("build_config_scroll")
-                    .auto_shrink([false, false])
-                    .show(&mut cols[0], |ui| {
-                        config_panel(ui, cat, app);
-                    });
-                egui::ScrollArea::vertical()
-                    .id_salt("build_result_scroll")
-                    .auto_shrink([false, false])
-                    .show(&mut cols[1], |ui| {
-                        ui.set_max_width(result_w);
-                        if let Some(outcome) = app.build.result.clone() {
-                            result_view(ui, cat, app, &outcome);
-                        } else if loading {
-                            card(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(
-                                        RichText::new("Optimizando build y simulando…")
-                                            .size(15.0)
-                                            .color(GOLD),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("{elapsed:.1} s")).color(MUTED),
-                                    );
-                                });
-                                if let Some(p) = app.build.exhaustive_progress {
-                                    ui.add_space(4.0);
-                                    ui.add(
-                                        egui::ProgressBar::new(p.fraction.clamp(0.0, 1.0) as f32)
-                                            .text(format!("{:.0}%", p.fraction * 100.0)),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} combinaciones probadas · pool {} de {} mods · {} huecos · {} s{}",
-                                            fmt_num(p.tested as f64, 0),
-                                            p.pool,
-                                            p.lib,
-                                            p.r,
-                                            fmt_num(p.elapsed, 0),
-                                            p.eta
-                                                .map(|e| format!(" · ~{} s restantes", fmt_num(e, 0)))
-                                                .unwrap_or_default()
-                                        ))
-                                        .size(11.5)
-                                        .color(MUTED),
-                                    );
-                                }
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("El motor exacto busca los mejores mods con haz analítico, el simulador determinista criba las finalistas y la carrera Monte Carlo decide la ganadora con tiradas reales. Después se ejecuta el análisis determinista y Monte Carlo de la build elegida.").size(12.0).color(MUTED));
-                            });
-                        } else if let Some(err) = &app.build.error {
-                            card(ui, |ui| {
-                                ui.colored_label(ui.visuals().error_fg_color, err);
-                            });
-                        } else {
-                            card(ui, |ui| {
-                                ui.label(
-                                    RichText::new("Aún no hay resultados")
-                                        .size(15.0)
-                                        .strong()
-                                        .color(TEXT),
-                                );
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("Elige arma, enemigo y opciones a la izquierda y pulsa «Optimizar y simular». La build ganadora aparecerá aquí con DPS analítico/directo/DoT, TTK determinista y Monte Carlo, los mods elegidos, estadísticas, reparto de daño y estados esperados.").color(MUTED));
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("El cálculo usa el port nativo exacto del motor web y se ejecuta en hilos nativos; puedes seguir moviendo la ventana mientras trabaja.").size(11.5).color(MUTED));
-                            });
-                        }
-                    });
-            });
+            // Side-by-side on normal windows; stacked on high zoom / narrow logical widths so
+            // neither column overlaps the other.
+            if ui.available_width() < 900.0 {
+                config_panel(ui, cat, app);
+                ui.add_space(10.0);
+                result_content(ui, cat, app);
+            } else {
+                let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
+                ui.columns(2, |cols| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("build_config_scroll")
+                        .auto_shrink([false, false])
+                        .show(&mut cols[0], |ui| {
+                            config_panel(ui, cat, app);
+                        });
+                    egui::ScrollArea::vertical()
+                        .id_salt("build_result_scroll")
+                        .auto_shrink([false, false])
+                        .show(&mut cols[1], |ui| {
+                            ui.set_max_width(result_w);
+                            result_content(ui, cat, app);
+                        });
+                });
+            }
         });
 }

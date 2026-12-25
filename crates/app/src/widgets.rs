@@ -125,13 +125,13 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats) -> bool {
         .num_columns(4)
         .spacing(egui::vec2(10.0, 6.0))
         .show(ui, |ui| {
-            ui.label("Da?o %");
+            ui.label("Daño %");
             changed |= drag(ui, &mut r.dmg, -100.0, 400.0);
-            ui.label("Prob. cr?tico %");
+            ui.label("Prob. crítico %");
             changed |= drag(ui, &mut r.cc, -100.0, 400.0);
             ui.end_row();
 
-            ui.label("Da?o cr?tico %");
+            ui.label("Daño crítico %");
             changed |= drag(ui, &mut r.cd, -100.0, 400.0);
             ui.label("Prob. estado %");
             changed |= drag(ui, &mut r.sc, -100.0, 400.0);
@@ -149,13 +149,13 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats) -> bool {
             changed |= drag(ui, &mut r.mag, -100.0, 200.0);
             ui.end_row();
 
-            ui.label("Duraci?n estado %");
+            ui.label("Duración estado %");
             changed |= drag(ui, &mut r.status_duration, -100.0, 200.0);
             ui.label("Impacto");
             changed |= drag(ui, &mut r.impact, -100.0, 400.0);
             ui.end_row();
 
-            ui.label("Perforaci?n");
+            ui.label("Perforación");
             changed |= drag(ui, &mut r.puncture, -100.0, 400.0);
             ui.label("Corte");
             changed |= drag(ui, &mut r.slash, -100.0, 400.0);
@@ -192,7 +192,7 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats) -> bool {
         changed |= drag(ui, &mut r.elem_pct, -100.0, 400.0);
     });
     ui.horizontal(|ui| {
-        ui.label("Facci?n");
+        ui.label("Facción");
         let factions = [
             "(ninguno)",
             "Grineer",
@@ -213,7 +213,7 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats) -> bool {
                 r.faction.clear();
             }
         }
-        ui.label("Facci?n %");
+        ui.label("Facción %");
         changed |= drag(ui, &mut r.faction_pct, -100.0, 400.0);
     });
     changed
@@ -515,7 +515,7 @@ pub fn arcane_slot(
         }
     }
     if show_auto {
-        changed |= ui.checkbox(auto_arc, "Arcanos automáticos").changed();
+        changed |= ui.checkbox(auto_arc, "Auto arcanos").changed();
     }
     if !note.is_empty() {
         ui.label(RichText::new(note).size(11.0).color(MUTED));

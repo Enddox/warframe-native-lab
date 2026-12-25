@@ -313,6 +313,8 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
             dirty |= ui
                 .checkbox(&mut form.enemy.shield_gate, "Shield gate / recarga enemiga")
                 .changed();
+        });
+        ui.horizontal_wrapped(|ui| {
             dirty |= weak_selector(ui, "riven_weak_sel", &mut form.weak);
         });
         let enemy = form.preview_enemy(cat);
@@ -676,6 +678,116 @@ fn verdict_text(cr: &CompareResult) -> (String, String) {
     }
 }
 
+fn result_content(ui: &mut egui::Ui, app: &mut WarframeApp) {
+    let loading = app.riven.loading;
+    let elapsed = app.elapsed_secs(app.riven.started);
+    if loading {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Comparando Rivens…").size(15.0).color(GOLD));
+                ui.label(RichText::new(format!("{elapsed:.1} s")).color(MUTED));
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Primero se optimiza la mejor build de 8 mods alrededor de cada Riven (haz analítico, cribado determinista y carrera Monte Carlo). Después se comparan ambas builds y sus variantes sin Riven con estudios emparejados Monte Carlo de semillas comunes (48 runs iniciales + tandas de 24 hasta 192 por par, IC 95%) en hilos nativos.").size(12.0).color(MUTED));
+        });
+    } else if let Some(err) = &app.riven.error {
+        card(ui, |ui| {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        });
+    } else if let Some(cr) = app.riven.result.clone() {
+        let (title, body) = verdict_text(&cr);
+        let ef = &app.riven.form.enemy;
+        let flags = [
+            if ef.eximus { "Eximus" } else { "" },
+            if ef.steel_path { "Steel Path" } else { "" },
+            if ef.shield_gate { "shield gate" } else { "" },
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        card(ui, |ui| {
+            ui.label(RichText::new("Veredicto").size(11.5).color(CYAN));
+            ui.label(RichText::new(title).size(20.0).strong().color(GOLD));
+            ui.label(RichText::new(body).color(TEXT));
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!(
+                    "Objetivo: {} · {} · nivel {:.0}{} · horizonte {:.0} s · pool {} · motor exacto Rust nativo",
+                    cr.enemy_name,
+                    ef.faction,
+                    ef.level,
+                    if flags.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {flags}")
+                    },
+                    cr.horizon,
+                    fmt_num(cr.pool, 0)
+                ))
+                .size(11.5)
+                .color(MUTED),
+            );
+            ui.add_space(2.0);
+            ui.label(RichText::new("El % es la mejora de DPS efectivo (velocidad de muerte) de la ganadora frente a la otra en la simulación emparejada; cada Riven se optimiza por separado a su alrededor y el veredicto solo declara ganador si el IC 95% de la diferencia excluye 0.").size(11.5).color(MUTED));
+        });
+        ui.add_space(6.0);
+        let is_a_winner = cr.verdict.winner == WinnerKind::A;
+        let is_b_winner = cr.verdict.winner == WinnerKind::B;
+        result_card(ui, "Riven A", GOLD, &cr.a, cr.horizon, cr.pool, is_a_winner);
+        ui.add_space(6.0);
+        result_card(ui, "Riven B", CYAN, &cr.b, cr.horizon, cr.pool, is_b_winner);
+        ui.add_space(6.0);
+        card(ui, |ui| {
+            ui.label(RichText::new("Nota metodológica").strong().color(TEXT));
+            let arc_note =
+                cr.a.result
+                    .opts
+                    .arcane
+                    .as_ref()
+                    .map(|a| txt(a, "name"))
+                    .filter(|n| !n.is_empty());
+            let arc_sentence = match arc_note {
+                Some(name) => format!(
+                    " Ambas builds usan el arcano seleccionado {name} con sus condiciones activas."
+                ),
+                None => " No se seleccionó arcano.".to_owned(),
+            };
+            ui.label(
+                RichText::new(format!(
+                    "Cada Riven ocupa un slot fijo; el optimizador exacto elige \
+                     los otros 7 mods con haz analítico, pulido, cribado \
+                     determinista y carrera Monte Carlo, y el estado base limpia \
+                     Riven, mods forzados, auto arcano/elemento y exhaustivo \
+                     igual que la web.{arc_sentence} El DPS efectivo es el pool \
+                     total del enemigo dividido por el intervalo medio de muerte \
+                     estable simulado. La ganancia del Riven en su build es su \
+                     marginal emparejado frente a la misma build sin él; el \
+                     veredicto compara las dos builds optimizadas con las mismas \
+                     semillas, horizonte y calentamiento. Son estimaciones Monte \
+                     Carlo emparejadas, no una garantía exacta: el ± es el IC 95% \
+                     (hasta 192 runs por par). Los marginales no son aditivos \
+                     entre slots."
+                ))
+                .size(11.5)
+                .color(MUTED),
+            );
+        });
+    } else {
+        card(ui, |ui| {
+            ui.label(
+                RichText::new("Aún no hay comparación")
+                    .size(15.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new("Elige el arma, ajusta el objetivo y escribe dos Rivens (al menos una estadística distinta de cero en cada uno). Pulsa «Comparar Rivens» para optimizar ambas builds y ver cuál mata antes.").color(MUTED));
+        });
+    }
+}
+
 pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     let Some(cat) = app.web else {
         ui.add_space(12.0);
@@ -687,18 +799,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
         });
         return;
     };
-    let loading = app.riven.loading;
-    let elapsed = app.elapsed_secs(app.riven.started);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.heading(
-                    RichText::new("Comparador de Rivens")
-                        .size(24.0)
-                        .color(TEXT),
-                );
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(RichText::new("Comparador de Rivens").size(24.0).color(TEXT));
                 ui.label(
                     RichText::new(
                         "Motor exacto: cada Riven se optimiza con sus mejores 7 mods y se compara \
@@ -708,144 +814,28 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
             });
             ui.add_space(6.0);
-            let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
-            ui.columns(2, |cols| {
-                egui::ScrollArea::vertical()
-                    .id_salt("riven_config_scroll")
-                    .auto_shrink([false, false])
-                    .show(&mut cols[0], |ui| {
-                        config_panel(ui, cat, app);
-                    });
-                egui::ScrollArea::vertical()
-                    .id_salt("riven_result_scroll")
-                    .auto_shrink([false, false])
-                    .show(&mut cols[1], |ui| {
-                        ui.set_max_width(result_w);
-                        if loading {
-                            card(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(
-                                        RichText::new("Comparando Rivens…")
-                                            .size(15.0)
-                                            .color(GOLD),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("{elapsed:.1} s")).color(MUTED),
-                                    );
-                                });
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("Primero se optimiza la mejor build de 8 mods alrededor de cada Riven (haz analítico, cribado determinista y carrera Monte Carlo). Después se comparan ambas builds y sus variantes sin Riven con estudios emparejados Monte Carlo de semillas comunes (48 runs iniciales + tandas de 24 hasta 192 por par, IC 95%) en hilos nativos.").size(12.0).color(MUTED));
-                            });
-                        } else if let Some(err) = &app.riven.error {
-                            card(ui, |ui| {
-                                ui.colored_label(ui.visuals().error_fg_color, err);
-                            });
-                        } else if let Some(cr) = app.riven.result.clone() {
-                            let (title, body) = verdict_text(&cr);
-                            let ef = &app.riven.form.enemy;
-                            let flags = [
-                                if ef.eximus { "Eximus" } else { "" },
-                                if ef.steel_path { "Steel Path" } else { "" },
-                                if ef.shield_gate { "shield gate" } else { "" },
-                            ]
-                            .into_iter()
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                            card(ui, |ui| {
-                                ui.label(
-                                    RichText::new("Veredicto")
-                                        .size(11.5)
-                                        .color(CYAN),
-                                );
-                                ui.label(RichText::new(title).size(20.0).strong().color(GOLD));
-                                ui.label(RichText::new(body).color(TEXT));
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Objetivo: {} · {} · nivel {:.0}{} · horizonte {:.0} s · pool {} · motor exacto Rust nativo",
-                                        cr.enemy_name,
-                                        ef.faction,
-                                        ef.level,
-                                        if flags.is_empty() {
-                                            String::new()
-                                        } else {
-                                            format!(" · {flags}")
-                                        },
-                                        cr.horizon,
-                                        fmt_num(cr.pool, 0)
-                                    ))
-                                    .size(11.5)
-                                    .color(MUTED),
-                                );
-                                ui.add_space(2.0);
-                                ui.label(RichText::new("El % es la mejora de DPS efectivo (velocidad de muerte) de la ganadora frente a la otra en la simulación emparejada; cada Riven se optimiza por separado a su alrededor y el veredicto solo declara ganador si el IC 95% de la diferencia excluye 0.").size(11.5).color(MUTED));
-                            });
-                            ui.add_space(6.0);
-                            let is_a_winner = cr.verdict.winner == WinnerKind::A;
-                            let is_b_winner = cr.verdict.winner == WinnerKind::B;
-                            result_card(
-                                ui,
-                                "Riven A",
-                                GOLD,
-                                &cr.a,
-                                cr.horizon,
-                                cr.pool,
-                                is_a_winner,
-                            );
-                            ui.add_space(6.0);
-                            result_card(ui, "Riven B", CYAN, &cr.b, cr.horizon, cr.pool, is_b_winner);
-                            ui.add_space(6.0);
-                            card(ui, |ui| {
-                                ui.label(RichText::new("Nota metodológica").strong().color(TEXT));
-                                let arc_note = cr
-                                    .a
-                                    .result
-                                    .opts
-                                    .arcane
-                                    .as_ref()
-                                    .map(|a| txt(a, "name"))
-                                    .filter(|n| !n.is_empty());
-                                let arc_sentence = match arc_note {
-                                    Some(name) => format!(
-                                        " Ambas builds usan el arcano seleccionado {name} con sus condiciones activas."
-                                    ),
-                                    None => " No se seleccionó arcano.".to_owned(),
-                                };
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Cada Riven ocupa un slot fijo; el optimizador exacto elige \
-                                         los otros 7 mods con haz analítico, pulido, cribado \
-                                         determinista y carrera Monte Carlo, y el estado base limpia \
-                                         Riven, mods forzados, auto arcano/elemento y exhaustivo \
-                                         igual que la web.{arc_sentence} El DPS efectivo es el pool \
-                                         total del enemigo dividido por el intervalo medio de muerte \
-                                         estable simulado. La ganancia del Riven en su build es su \
-                                         marginal emparejado frente a la misma build sin él; el \
-                                         veredicto compara las dos builds optimizadas con las mismas \
-                                         semillas, horizonte y calentamiento. Son estimaciones Monte \
-                                         Carlo emparejadas, no una garantía exacta: el ± es el IC 95% \
-                                         (hasta 192 runs por par). Los marginales no son aditivos \
-                                         entre slots."
-                                    ))
-                                    .size(11.5)
-                                    .color(MUTED),
-                                );
-                            });
-                        } else {
-                            card(ui, |ui| {
-                                ui.label(
-                                    RichText::new("Aún no hay comparación")
-                                        .size(15.0)
-                                        .strong()
-                                        .color(TEXT),
-                                );
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("Elige el arma, ajusta el objetivo y escribe dos Rivens (al menos una estadística distinta de cero en cada uno). Pulsa «Comparar Rivens» para optimizar ambas builds y ver cuál mata antes.").color(MUTED));
-                            });
-                        }
-                    });
-            });
+            // Side-by-side on normal windows; stacked on high zoom / narrow logical widths.
+            if ui.available_width() < 900.0 {
+                config_panel(ui, cat, app);
+                ui.add_space(10.0);
+                result_content(ui, app);
+            } else {
+                let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
+                ui.columns(2, |cols| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("riven_config_scroll")
+                        .auto_shrink([false, false])
+                        .show(&mut cols[0], |ui| {
+                            config_panel(ui, cat, app);
+                        });
+                    egui::ScrollArea::vertical()
+                        .id_salt("riven_result_scroll")
+                        .auto_shrink([false, false])
+                        .show(&mut cols[1], |ui| {
+                            ui.set_max_width(result_w);
+                            result_content(ui, app);
+                        });
+                });
+            }
         });
 }

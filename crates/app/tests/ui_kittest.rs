@@ -1,0 +1,608 @@
+//! Headless UI tests for the egui app using `egui_kittest` (no snapshots / no GPU).
+//!
+//! Every test builds a detached `WarframeApp` (`new_detached`), so no eframe storage or
+//! `%APPDATA%` state is read or written. Heavy workers are never awaited: the only build job
+//! started here fails validation immediately, and the Riven comparison (if still running when the
+//! test finishes) is left to exit on its own.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use warframe_core::Slot;
+use warframe_core::riven::RivenStats;
+use warframe_core::web_engine::catalog;
+use warframe_native::app::WarframeApp;
+use warframe_native::state::Page;
+use warframe_native::theme;
+
+fn harness(w: f32, h: f32, ppp: f32) -> Harness<'static, WarframeApp> {
+    let mut harness = Harness::builder()
+        .with_size([w, h])
+        .with_pixels_per_point(ppp)
+        .with_max_steps(60)
+        .build_ui_state(
+            |ui, app: &mut WarframeApp| app.draw(ui),
+            WarframeApp::new_detached(),
+        );
+    theme::install(&harness.ctx);
+    harness.run();
+    harness
+}
+
+fn page_harness(page: Page) -> Harness<'static, WarframeApp> {
+    let mut harness = harness(1320.0, 860.0, 1.0);
+    harness.state_mut().page = page;
+    harness.run();
+    harness
+}
+
+fn has_label(harness: &Harness<'_, WarframeApp>, label: &str) -> bool {
+    harness.query_all_by_label(label).next().is_some()
+}
+
+fn assert_label(harness: &Harness<'_, WarframeApp>, label: &str) {
+    assert!(
+        has_label(harness, label),
+        "expected a node labelled {label:?}"
+    );
+}
+
+fn has_role_label(harness: &Harness<'_, WarframeApp>, role: Role, label: &str) -> bool {
+    harness
+        .query_all_by_role_and_label(role, label)
+        .next()
+        .is_some()
+}
+
+fn assert_role_label(harness: &Harness<'_, WarframeApp>, role: Role, label: &str) {
+    assert!(
+        has_role_label(harness, role, label),
+        "expected a {role:?} node labelled {label:?}"
+    );
+}
+
+/// Clicks the first matching node via AccessKit (works even when clipped/scrolled).
+fn click_role_label(harness: &mut Harness<'_, WarframeApp>, role: Role, label: &str) {
+    harness
+        .get_all_by_role_and_label(role, label)
+        .next()
+        .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
+        .click_accesskit();
+    harness.run();
+}
+
+fn click_button_nth(harness: &mut Harness<'_, WarframeApp>, label: &str, index: usize) {
+    harness
+        .get_all_by_role_and_label(Role::Button, label)
+        .nth(index)
+        .unwrap_or_else(|| panic!("no button #{index} labelled {label:?}"))
+        .click_accesskit();
+    harness.run();
+}
+
+/// Header tab button: header is always drawn before the page, so it is the first match.
+fn click_tab(harness: &mut Harness<'_, WarframeApp>, label: &str) {
+    click_button_nth(harness, label, 0);
+}
+
+fn click_checkbox(harness: &mut Harness<'_, WarframeApp>, label: &str) {
+    click_role_label(harness, Role::CheckBox, label);
+}
+
+fn type_into_only_text_input(harness: &mut Harness<'_, WarframeApp>, text: &str) {
+    harness
+        .get_all_by_role(Role::TextInput)
+        .next()
+        .expect("text input")
+        .focus();
+    harness.run();
+    harness
+        .get_all_by_role(Role::TextInput)
+        .next()
+        .expect("text input")
+        .type_text(text);
+    harness.run();
+}
+
+fn click_combo_with_value(harness: &mut Harness<'_, WarframeApp>, value: &str) {
+    // Scroll the combo into view first so the pointer click lands inside the scroll viewport.
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| node.value().as_deref() == Some(value))
+        .unwrap_or_else(|| panic!("no ComboBox with value {value:?}"))
+        .scroll_to_me();
+    harness.run();
+    harness
+        .get_all_by_role(Role::ComboBox)
+        .find(|node| node.value().as_deref() == Some(value))
+        .unwrap_or_else(|| panic!("no ComboBox with value {value:?} after scrolling"))
+        .click();
+    harness.run();
+}
+
+#[test]
+fn navigation_tabs_and_about_modal() {
+    let mut h = harness(1320.0, 860.0, 1.0);
+    assert_eq!(h.state().page, Page::Weapons);
+
+    // (tab label, expected page, a heading / phrase that identifies the page content)
+    let pages = [
+        ("Inicio", Page::Home, "Estado de paridad"),
+        ("Armas", Page::Weapons, "Catálogo de armas"),
+        ("Build", Page::Build, "Arma y ataque"),
+        (
+            "Comparar Rivens",
+            Page::Riven,
+            "Arma, enemigo y condiciones",
+        ),
+        ("Biblioteca", Page::Library, "Biblioteca de mods y arcanos"),
+        ("Info / Modelo", Page::Info, "Arquitectura"),
+        ("Cambios", Page::Changelog, "Cambios de la app nativa"),
+    ];
+    for (tab, page, marker) in pages {
+        click_tab(&mut h, tab);
+        assert_eq!(h.state().page, page, "tab {tab:?} should select {page:?}");
+        assert_label(&h, marker);
+    }
+
+    // "Acerca de" opens the modal and its close button closes it.
+    click_role_label(&mut h, Role::Button, "Acerca de");
+    assert!(h.state().show_about);
+    assert_label(&h, "Acerca de Warframe Native Lab");
+    assert_label(
+        &h,
+        "Aplicación de escritorio 100% Rust (egui/eframe) para consultar armas, optimizar builds y comparar Rivens con un motor de daño local.",
+    );
+    assert_role_label(&h, Role::Button, "Close window");
+    click_role_label(&mut h, Role::Button, "Close window");
+    assert!(!h.state().show_about);
+    assert!(!has_label(&h, "Acerca de Warframe Native Lab"));
+
+    // The modal can also be reopened after closing.
+    click_role_label(&mut h, Role::Button, "Acerca de");
+    assert!(h.state().show_about);
+}
+
+#[test]
+fn weapons_catalog_filter_detail_advanced_and_use_in_build() {
+    let mut h = page_harness(Page::Weapons);
+
+    assert_label(&h, "Catálogo de armas");
+    assert_role_label(&h, Role::Button, "Primary  202");
+    assert_role_label(&h, Role::Button, "Secondary  157");
+    assert_role_label(&h, Role::Button, "Melee  264");
+    assert_label(&h, "Mostrando 202 de 202 armas primarias.");
+
+    // Search "Soma Prime" -> single row.
+    type_into_only_text_input(&mut h, "Soma Prime");
+    assert_label(&h, "Mostrando 1 de 202 armas primarias.");
+    assert_role_label(&h, Role::Button, "Soma Prime");
+
+    // Selecting the row shows the Soma Prime detail with its attack mode picker.
+    click_role_label(&mut h, Role::Button, "Soma Prime");
+    assert_eq!(
+        h.state().weapons.selected,
+        Some((Slot::Primary, "Soma Prime".to_owned()))
+    );
+    assert_label(&h, "Modo de ataque");
+    assert_role_label(&h, Role::Button, "Build mods");
+    // Header label of the detail card.
+    assert!(
+        h.query_all_by_role_and_label(Role::Label, "Soma Prime")
+            .next()
+            .is_some()
+    );
+
+    // Advanced stats toggle adds the "Eficacia crítica" column.
+    assert!(!has_role_label(&h, Role::Button, "Eficacia crítica"));
+    click_checkbox(&mut h, "Estadísticas avanzadas");
+    assert!(h.state().weapons.advanced_stats);
+    assert_role_label(&h, Role::Button, "Eficacia crítica");
+    assert_role_label(&h, Role::Button, "Daño esperado");
+
+    // Row "Build" button (the header tab "Build" is the first button with that label).
+    click_button_nth(&mut h, "Build", 1);
+    let app = h.state();
+    assert_eq!(app.page, Page::Build);
+    assert_eq!(app.build.form.weapon_name, "Soma Prime");
+    assert_eq!(app.build.form.weapon_slot, Slot::Primary);
+    let expected_idx = catalog()
+        .expect("catalog")
+        .weapon("Primary", "Soma Prime")
+        .expect("Soma Prime in catalog")
+        .main_idx;
+    assert_eq!(app.build.form.attack_index, expected_idx);
+}
+
+#[test]
+fn build_controls_toggle_and_start_loading_state() {
+    let mut h = page_harness(Page::Build);
+
+    // Key controls are rendered.
+    assert_label(&h, "Build optimizer");
+    assert_label(&h, "Arcano");
+    assert_label(&h, "Exilus");
+    assert_role_label(&h, Role::CheckBox, "Auto arcanos");
+    assert_label(&h, "Duración del combate");
+    assert_role_label(&h, Role::CheckBox, "Incluir tiempo de recarga");
+    assert_label(&h, "Puntos débiles");
+    assert_role_label(&h, Role::CheckBox, "Mods condicionales");
+    assert_role_label(&h, Role::Button, "Optimizar y simular");
+    assert_role_label(&h, Role::Button, "Búsqueda exhaustiva");
+
+    // Toggle checkboxes and duration -> form state changes.
+    assert!(!h.state().build.form.auto_arc);
+    click_checkbox(&mut h, "Auto arcanos");
+    assert!(h.state().build.form.auto_arc);
+
+    assert!(h.state().build.form.reload);
+    click_checkbox(&mut h, "Incluir tiempo de recarga");
+    assert!(!h.state().build.form.reload);
+
+    assert!(h.state().build.form.cond);
+    click_checkbox(&mut h, "Mods condicionales");
+    assert!(!h.state().build.form.cond);
+
+    assert_eq!(h.state().build.form.t, 60.0);
+    // "2 min" only exists in the Build duration selector.
+    click_role_label(&mut h, Role::Button, "2 min");
+    assert_eq!(h.state().build.form.t, 120.0);
+    assert!(h.state().build.pending);
+
+    // Switch to Secondary -> Lex Prime via the real slot button and weapon combo.
+    click_role_label(&mut h, Role::Button, "Secondary");
+    assert_eq!(h.state().build.form.weapon_slot, Slot::Secondary);
+    let current = h.state().build.form.weapon_name.clone();
+    click_combo_with_value(&mut h, &current);
+    click_role_label(&mut h, Role::Button, "Lex Prime");
+    assert_eq!(h.state().build.form.weapon_name, "Lex Prime");
+    assert_eq!(h.state().build.form.weapon_slot, Slot::Secondary);
+
+    // Pick a conditional arcane and check its conditional control appears.
+    click_combo_with_value(&mut h, "(ninguno)");
+    click_role_label(&mut h, Role::Button, "Cascadia Overcharge");
+    assert_eq!(h.state().build.form.arcane_name, "Cascadia Overcharge");
+    assert_role_label(&h, Role::CheckBox, "Escudos de sobrecarga activos");
+    assert_label(&h, "Necesita un Adaptador de Arcano.");
+
+    // Starting the optimizer sets loading and shows the loading state. Use a weapon name that
+    // fails `to_web_state` so the worker exits immediately instead of running the Monte Carlo
+    // race for the whole test session.
+    h.state_mut().build.form.weapon_name = "Arma inexistente para test".to_owned();
+    h.run();
+    let start = h
+        .get_all_by_role_and_label(Role::Button, "Optimizar y simular")
+        .next()
+        .expect("optimize button");
+    start.click_accesskit();
+    // Only a single frame: the spinner animates forever, so `run()` would exhaust max_steps.
+    h.step();
+    assert!(h.state().build.loading);
+    // Detach the receiver for one frame so the loading state is actually painted even if the
+    // (instant, validation-failing) worker has already answered.
+    let rx = h
+        .state_mut()
+        .build
+        .rx
+        .take()
+        .expect("build worker receiver");
+    h.step();
+    assert!(h.state().build.loading);
+    assert_label(&h, "Optimizando build y ejecutando simulación exacta…");
+    assert_label(&h, "Optimizando build y simulando…");
+    h.state_mut().build.rx = Some(rx);
+
+    // The worker returns a validation error on the next poll; wait boundedly for it to finish.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while h.state().build.loading && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    assert!(!h.state().build.loading, "worker should finish quickly");
+    assert!(
+        h.state()
+            .build
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Selecciona un arma válida")),
+        "unexpected build error: {:?}",
+        h.state().build.error
+    );
+}
+
+#[test]
+fn riven_compare_validation_and_start() {
+    let mut h = page_harness(Page::Riven);
+
+    assert_label(&h, "Riven A");
+    assert_label(&h, "Riven B");
+    assert_label(&h, "Arcano");
+    assert_label(&h, "Daño %");
+    assert_label(&h, "Prob. crítico %");
+    assert_label(&h, "Daño crítico %");
+    assert_label(&h, "Facción %");
+    assert_label(&h, "Aún no hay comparación");
+    // Header tab + submit button (submit is the last one).
+    assert!(
+        h.get_all_by_role_and_label(Role::Button, "Comparar Rivens")
+            .count()
+            >= 2
+    );
+
+    // Empty Rivens -> validation error, no worker started.
+    h.state_mut().riven.form.a = RivenStats::default();
+    h.state_mut().riven.form.b = RivenStats::default();
+    h.run();
+    assert_label(
+        &h,
+        "Sin estadísticas (introduce al menos una distinta de cero)",
+    );
+    let submit_index = h
+        .get_all_by_role_and_label(Role::Button, "Comparar Rivens")
+        .count()
+        - 1;
+    click_button_nth(&mut h, "Comparar Rivens", submit_index);
+    assert!(!h.state().riven.loading);
+    assert_eq!(
+        h.state().riven.error.as_deref(),
+        Some("Cada Riven necesita al menos una estadística distinta de cero.")
+    );
+    assert_label(
+        &h,
+        "Cada Riven necesita al menos una estadística distinta de cero.",
+    );
+
+    // Valid Rivens -> clicking starts the comparison (loading state) without panicking.
+    h.state_mut().riven.form.a = RivenStats {
+        dmg: 200.0,
+        cc: 100.0,
+        ..Default::default()
+    };
+    h.state_mut().riven.form.b = RivenStats {
+        ms: 80.0,
+        cd: 80.0,
+        ..Default::default()
+    };
+    // Editing the Rivens in the UI clears the previous error; we changed the state directly.
+    h.state_mut().riven.error = None;
+    h.run();
+    assert!(!has_label(
+        &h,
+        "Cada Riven necesita al menos una estadística distinta de cero."
+    ));
+    let submit_index = h
+        .get_all_by_role_and_label(Role::Button, "Comparar Rivens")
+        .count()
+        - 1;
+    h.get_all_by_role_and_label(Role::Button, "Comparar Rivens")
+        .nth(submit_index)
+        .expect("submit button")
+        .click_accesskit();
+    h.step();
+    assert!(
+        h.state().riven.loading
+            || h.state().riven.result.is_some()
+            || h.state().riven.error.is_some(),
+        "clicking with valid Rivens should start the comparison"
+    );
+    if h.state().riven.loading {
+        // Same one-frame trick as the Build test: the loading card is painted on the next frame,
+        // and the worker's receiver is detached for that frame so the state cannot flip first.
+        let rx = h
+            .state_mut()
+            .riven
+            .rx
+            .take()
+            .expect("riven worker receiver");
+        h.step();
+        assert_label(&h, "Comparando Rivens…");
+        assert_label(&h, "Optimizando ambas builds y simulando…");
+        h.state_mut().riven.rx = Some(rx);
+    }
+    // Do not wait for the 192-run comparison. The worker owns its channels and exits on its own.
+}
+
+#[test]
+fn library_search_and_arcane_tab() {
+    let mut h = page_harness(Page::Library);
+
+    assert_label(&h, "Biblioteca de mods y arcanos");
+    assert_label(&h, "409 mods visibles");
+    assert_role_label(&h, Role::Button, "Mods (409)");
+    assert_role_label(&h, Role::Button, "Arcanos (51)");
+
+    type_into_only_text_input(&mut h, "Pressure Point");
+    let visible = (0..409)
+        .map(|n| format!("{n} mods visibles"))
+        .find(|l| has_label(&h, l))
+        .expect("visible mod counter");
+    assert_ne!(visible, "409 mods visibles");
+    assert!(h.query_all_by_label("Pressure Point").next().is_some());
+
+    // Clear the query through the UI, then switch to the arcane tab.
+    click_role_label(&mut h, Role::Button, "Limpiar");
+    assert_label(&h, "409 mods visibles");
+    click_role_label(&mut h, Role::Button, "Arcanos (51)");
+    assert_label(&h, "51 arcanos visibles");
+    assert_label(&h, "Secondary Enervate");
+
+    // "Solo modelados" reduces the arcane list.
+    click_checkbox(&mut h, "Solo modelados");
+    assert!(!has_label(&h, "51 arcanos visibles"));
+}
+
+#[test]
+fn info_and_changelog_render_sections() {
+    let mut h = page_harness(Page::Info);
+    for label in [
+        "Warframe Native Lab · modelo y límites",
+        "Qué incluye",
+        "Motor de daño exacto",
+        "Límites reales y datos no modelados",
+        "Datos integrados",
+        "Arquitectura",
+    ] {
+        assert_label(&h, label);
+    }
+
+    click_tab(&mut h, "Cambios");
+    assert_eq!(h.state().page, Page::Changelog);
+    assert_label(&h, "Cambios de la app nativa");
+    assert_label(&h, "Primera app nativa Rust");
+    assert_label(&h, "Camino a 1.0 · Fase 4");
+    assert_label(
+        &h,
+        "• Datos verificados del 21-dic-2026 embebidos; UI egui/eframe 0.36 con tema oscuro y persistencia.",
+    );
+}
+
+struct LayoutCase {
+    name: &'static str,
+    w: f32,
+    h: f32,
+    ppp: f32,
+}
+
+const LAYOUT_CASES: [LayoutCase; 6] = [
+    // Minimum physical window, 100 % zoom.
+    LayoutCase {
+        name: "980x640 @100%",
+        w: 980.0,
+        h: 640.0,
+        ppp: 1.0,
+    },
+    // Normal physical window, 100 % zoom.
+    LayoutCase {
+        name: "1320x860 @100%",
+        w: 1320.0,
+        h: 860.0,
+        ppp: 1.0,
+    },
+    // Zoom 150 % (pixels_per_point = 1.5): 1320x860 physical -> 880x573.3 logical points.
+    LayoutCase {
+        name: "1320x860 @150% (logical 880x573)",
+        w: 1320.0 / 1.5,
+        h: 860.0 / 1.5,
+        ppp: 1.5,
+    },
+    // 980x640 at 150 % zoom if the window keeps its logical size (physical 1470x960).
+    LayoutCase {
+        name: "980x640 @150% zoom (logical 980x640, ppp 1.5)",
+        w: 980.0,
+        h: 640.0,
+        ppp: 1.5,
+    },
+    // Extreme: physical 980x640 window with 150 % zoom -> 653x427 logical points.
+    LayoutCase {
+        name: "980x640 @150% (logical 653x427)",
+        w: 980.0 / 1.5,
+        h: 640.0 / 1.5,
+        ppp: 1.5,
+    },
+    // Also verify a slightly larger-than-minimum narrow window.
+    LayoutCase {
+        name: "1024x700 @100%",
+        w: 1024.0,
+        h: 700.0,
+        ppp: 1.0,
+    },
+];
+
+#[test]
+fn layout_pages_across_sizes_and_zoom() {
+    for case in &LAYOUT_CASES {
+        let mut h = harness(case.w, case.h, case.ppp);
+        let context = format!("{} ({})", case.name, case.w * case.ppp);
+
+        // Inicio
+        h.state_mut().page = Page::Home;
+        h.run();
+        assert_label(&h, "Herramientas");
+        assert_label(&h, "Estado de paridad");
+
+        // Armas without advanced stats, then with advanced stats and a selected detail.
+        h.state_mut().page = Page::Weapons;
+        h.run();
+        assert_label(&h, "Catálogo de armas");
+        assert_label(&h, "Mostrando 202 de 202 armas primarias.");
+        assert!(!has_role_label(&h, Role::Button, "Eficacia crítica"));
+
+        h.state_mut().weapons.advanced_stats = true;
+        h.state_mut().weapons.query = "Soma Prime".to_owned();
+        h.state_mut().weapons.selected = Some((Slot::Primary, "Soma Prime".to_owned()));
+        h.run();
+        assert_label(&h, "Mostrando 1 de 202 armas primarias.");
+        assert_role_label(&h, Role::Button, "Eficacia crítica");
+        assert_label(&h, "Modo de ataque");
+        assert_role_label(&h, Role::Button, "Build mods");
+
+        // Build
+        h.state_mut().page = Page::Build;
+        h.run();
+        assert_label(&h, "Arma y ataque");
+        assert_role_label(&h, Role::Button, "Optimizar y simular");
+        assert_label(&h, "Aún no hay resultados");
+
+        // Comparador de Rivens
+        h.state_mut().page = Page::Riven;
+        h.run();
+        assert_label(&h, "Riven A");
+        assert_label(&h, "Riven B");
+        assert_label(&h, "Aún no hay comparación");
+
+        // Biblioteca
+        h.state_mut().page = Page::Library;
+        h.run();
+        assert_label(&h, "Biblioteca de mods y arcanos");
+        assert_label(&h, "409 mods visibles");
+
+        // Info
+        h.state_mut().page = Page::Info;
+        h.run();
+        assert_label(&h, "Arquitectura");
+        assert_label(&h, "Qué incluye");
+
+        // Cambios
+        h.state_mut().page = Page::Changelog;
+        h.run();
+        assert_label(&h, "Cambios de la app nativa");
+        assert_label(&h, "Primera app nativa Rust");
+
+        // Header navigation must be fully inside the window at every size/zoom.
+        let max_x = case.w;
+        for tab in [
+            "Inicio",
+            "Armas",
+            "Build",
+            "Comparar Rivens",
+            "Biblioteca",
+            "Info / Modelo",
+            "Cambios",
+            "Acerca de",
+        ] {
+            let rect = h
+                .get_all_by_role_and_label(Role::Button, tab)
+                .next()
+                .unwrap_or_else(|| panic!("missing header tab {tab:?} in {context}"))
+                .rect();
+            assert!(
+                rect.min.x >= -0.5 && rect.max.x <= max_x + 0.5,
+                "header button {tab:?} out of bounds in {context}: {rect:?} (width {max_x})"
+            );
+        }
+        // About/version are inside the top panel; the top panel should not exceed ~110 pts.
+        let header_h = h
+            .get_all_by_role_and_label(Role::Button, "Inicio")
+            .next()
+            .unwrap()
+            .rect()
+            .max
+            .y;
+        assert!(
+            header_h < 120.0,
+            "header grew too tall in {context}: {header_h}"
+        );
+    }
+}

@@ -45,8 +45,8 @@ struct PersistedState {
 }
 
 impl WarframeApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install(&cc.egui_ctx);
+    /// Builds the app state without touching eframe storage (used by `new` and by UI tests).
+    fn load() -> Self {
         let (data, mut data_error) = match DataStore::load_embedded() {
             Ok(d) => (Arc::new(d), None),
             Err(e) => (Arc::new(DataStore::empty()), Some(e)),
@@ -60,7 +60,7 @@ impl WarframeApp {
                 None
             }
         };
-        let mut app = Self {
+        Self {
             weapons: pages::weapons::WeaponsPageState::new(),
             build: BuildPageState::new(web),
             riven: RivenPageState::new(web),
@@ -69,7 +69,26 @@ impl WarframeApp {
             data_error,
             page: Page::Weapons,
             show_about: false,
-        };
+        }
+    }
+
+    /// Detached constructor for tests: default page/states, embedded data and catalog, no storage.
+    pub fn new_detached() -> Self {
+        Self::load()
+    }
+
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install(&cc.egui_ctx);
+        // Optional zoom for accessibility / manual visual checks (e.g. WARFRAME_NATIVE_ZOOM=1.5).
+        if let Some(z) = std::env::var("WARFRAME_NATIVE_ZOOM")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<f32>().ok())
+            && z.is_finite()
+            && (0.5..=3.0).contains(&z)
+        {
+            cc.egui_ctx.set_zoom_factor(z);
+        }
+        let mut app = Self::load();
         if let Some(saved) = cc
             .storage
             .and_then(|storage| eframe::get_value::<PersistedState>(storage, eframe::APP_KEY))
@@ -493,8 +512,9 @@ impl WarframeApp {
     }
 }
 
-impl eframe::App for WarframeApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl WarframeApp {
+    /// Draws the whole app (top nav, current page, status bar and About modal).
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.poll_workers(ui.ctx());
         let loading = self.build.loading || self.riven.loading;
         if loading || self.build.marginal_running || self.build.fight_running {
@@ -504,47 +524,29 @@ impl eframe::App for WarframeApp {
 
         egui::Panel::top("top_nav").show(ui, |ui| {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("WARFRAME")
-                        .size(20.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(255, 81, 81)),
-                );
-                ui.label(
-                    egui::RichText::new("NATIVE LAB")
-                        .size(12.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(221, 197, 125)),
-                );
-                ui.separator();
-                for page in [
-                    Page::Home,
-                    Page::Weapons,
-                    Page::Build,
-                    Page::Riven,
-                    Page::Library,
-                    Page::Info,
-                    Page::Changelog,
-                ] {
-                    if ui
-                        .selectable_label(self.page == page, page.label())
-                        .clicked()
-                    {
-                        self.page = page;
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Acerca de").clicked() {
-                        self.show_about = true;
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                            .size(11.0)
-                            .color(crate::theme::MUTED),
-                    );
+            // One row on wide windows; on narrow windows / high zoom the tabs wrap to a second row
+            // so none of them get clipped or overlap the "Acerca de" button.
+            if ui.available_width() >= 1120.0 {
+                ui.horizontal(|ui| {
+                    nav_brand(ui);
+                    ui.separator();
+                    nav_tabs(ui, &mut self.page);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        nav_about(ui, &mut self.show_about);
+                    });
                 });
-            });
+            } else {
+                ui.horizontal(|ui| {
+                    nav_brand(ui);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        nav_about(ui, &mut self.show_about);
+                    });
+                });
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    nav_tabs(ui, &mut self.page);
+                });
+            }
             ui.add_space(2.0);
         });
 
@@ -621,6 +623,57 @@ impl eframe::App for WarframeApp {
                     );
                 });
         }
+    }
+}
+
+fn nav_brand(ui: &mut egui::Ui) {
+    ui.label(
+        egui::RichText::new("WARFRAME")
+            .size(20.0)
+            .strong()
+            .color(egui::Color32::from_rgb(255, 81, 81)),
+    );
+    ui.label(
+        egui::RichText::new("NATIVE LAB")
+            .size(12.0)
+            .strong()
+            .color(egui::Color32::from_rgb(221, 197, 125)),
+    );
+}
+
+fn nav_tabs(ui: &mut egui::Ui, current: &mut Page) {
+    for page in [
+        Page::Home,
+        Page::Weapons,
+        Page::Build,
+        Page::Riven,
+        Page::Library,
+        Page::Info,
+        Page::Changelog,
+    ] {
+        if ui
+            .selectable_label(*current == page, page.label())
+            .clicked()
+        {
+            *current = page;
+        }
+    }
+}
+
+fn nav_about(ui: &mut egui::Ui, show_about: &mut bool) {
+    if ui.button("Acerca de").clicked() {
+        *show_about = true;
+    }
+    ui.label(
+        egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+            .size(11.0)
+            .color(crate::theme::MUTED),
+    );
+}
+
+impl eframe::App for WarframeApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

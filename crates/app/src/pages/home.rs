@@ -36,16 +36,29 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             });
             ui.add_space(14.0);
 
-            ui.horizontal_wrapped(|ui| {
-                stat_tile(ui, "Armas", &format!("{}", data.primary.len() + data.secondary.len() + data.melee.len()), GOLD);
-                stat_tile(ui, "Primarias", &format!("{}", data.primary.len()), CYAN);
-                stat_tile(ui, "Secundarias", &format!("{}", data.secondary.len()), CYAN);
-                stat_tile(ui, "Melee", &format!("{}", data.melee.len()), CYAN);
-                stat_tile(ui, "Mods", &format!("{}", data.mods.all.len()), GREEN);
-                stat_tile(ui, "Arcanos", &format!("{}", data.arcanes.len()), GREEN);
-                stat_tile(ui, "Facciones", &format!("{}", data.factions.len()), GOLD);
-                stat_tile(ui, "Incarnon", &format!("{}", data.incarnon.len()), GOLD);
-            });
+            // Lay the tiles out in rows that fit the available width (a wrapped row of `Frame`s
+            // is clipped instead of wrapped by egui when the window is narrow).
+            let tiles: [(&str, String, egui::Color32); 8] = [
+                ("Armas", format!("{}", data.primary.len() + data.secondary.len() + data.melee.len()), GOLD),
+                ("Primarias", format!("{}", data.primary.len()), CYAN),
+                ("Secundarias", format!("{}", data.secondary.len()), CYAN),
+                ("Melee", format!("{}", data.melee.len()), CYAN),
+                ("Mods", format!("{}", data.mods.all.len()), GREEN),
+                ("Arcanos", format!("{}", data.arcanes.len()), GREEN),
+                ("Facciones", format!("{}", data.factions.len()), GOLD),
+                ("Incarnon", format!("{}", data.incarnon.len()), GOLD),
+            ];
+            let spacing = ui.spacing().item_spacing.x;
+            let tile_w = 148.0;
+            let per_row = (((ui.available_width() + spacing) / (tile_w + spacing)).floor() as usize)
+                .max(1);
+            for row in tiles.chunks(per_row) {
+                ui.horizontal(|ui| {
+                    for (label, value, color) in row {
+                        stat_tile(ui, label, value, *color);
+                    }
+                });
+            }
             ui.add_space(16.0);
 
             ui.label(RichText::new("Herramientas").size(19.0).strong().color(TEXT));

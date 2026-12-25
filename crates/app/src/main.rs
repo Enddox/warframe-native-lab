@@ -1,11 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-mod pages;
-mod state;
-mod theme;
-mod widgets;
-
 use eframe::egui;
 
 fn main() -> eframe::Result {
@@ -20,6 +14,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "warframe_native",
         options,
-        Box::new(|cc| Ok(Box::new(app::WarframeApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(warframe_native::app::WarframeApp::new(cc)))),
     )
 }

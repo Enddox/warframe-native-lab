@@ -52,6 +52,7 @@ pub fn show(_app: &mut WarframeApp, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             for e in ENTRIES {
                 card(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.horizontal(|ui| {
                         badge(ui, e.version, GOLD);
                         ui.label(RichText::new(e.title).size(17.0).strong().color(CYAN));

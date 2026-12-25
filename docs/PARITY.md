@@ -1,56 +1,81 @@
 # Camino a 1.0 — paridad con la webapp
 
-La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero todavía no cumple paridad completa con `warframe-autobuild`. La versión 1.0 solo se etiquetará cuando se cumplan los criterios de aceptación de este documento.
+La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece la mismas herramientas y flujos que `warframe-autobuild`. La versión `1.0.0` se etiqueta cuando se cumplen todos los criterios de aceptación de este documento.
 
 ## Criterios de aceptación para 1.0
 
 ### Motor
-- [x] `engineCases` del fixture web (5 casos, 40 comprobaciones): coinciden exactamente con `web_engine` (tolerancia 12/9 d?gitos; commit `76967d1`).
-- [x] `fightSim` con semilla fija: `mean`, `kills` y `procs` coinciden con el snapshot web (tolerancia 12 d?gitos; commit `fc803ab`).
+- [x] `engineCases` del fixture web (5 casos, 40 comprobaciones): coinciden con `web_engine` (tolerancia 12/9 dígitos; commit `76967d1`).
+- [x] `fightSim` con semilla fija: `mean`, `kills` y `procs` coinciden con el snapshot web (tolerancia 12 dígitos; commit `fc803ab`).
 - [x] `sim.ts` portado completo en `web_engine/sim.rs`: mods modelados, sets, condicionales, Tau + IPS, elementos, arcanos del fixture, `dmgPerStatus`, `punctureStacks`, `forceProc`, `procConvert`, `orderings()` y helpers.
-- [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate anal?tico y `engage` exactos frente al fixture.
-- [x] `combat.ts` portado completo en `web_engine/combat.rs`: motor de eventos, estados, DoTs, capas, timers, Galvanized, arcanos, `runFightSim`, `fightSim`, `discreteOnce`/`discreteSustained` y traza. Verificado adem?s en 24 escenarios adicionales contra el motor TS real.
-- [x] `precision.ts`, `marginal.ts` y `model.ts` portados en `web_engine` (Fase 3, commit `eb38fc7`): optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados, comparador de Rivens y `buffReport`; 25 tests nuevos incluidos.
+- [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate analítico y `engage` exactos frente al fixture.
+- [x] `combat.ts` portado completo en `web_engine/combat.rs`: motor de eventos, estados, DoTs, capas, timers, Galvanized, arcanos, `runFightSim`, `fightSim`, `discreteOnce`/`discreteSustained` y traza. Verificado además en 24 escenarios adicionales contra el motor TS real.
+- [x] `precision.ts`, `marginal.ts`, `model.ts`, `compare.ts` y `buffReport.ts` portados en `web_engine` (Fase 3, commit `eb38fc7`): optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados, comparador de Rivens, `buffReport`, `arcaneInfo` y helpers de Exilus (Fase 5A, commit `9c0e48e`); tests nuevos incluidos.
+- [ ] `state.ts` (URL de la web) no se porta: la app de escritorio usa su propia persistencia con eframe. No afecta a ningún cálculo ni a las features de UI.
 
 ### Interfaz y features
-- [ ] Catálogo con todas las columnas, ordenación, rangos, filtros y detalle de arma de la web.
-- [x] Biblioteca de mods y arcanos con búsqueda y enlaces wiki (faltan filtros avanzados y acciones de la web).
-- [ ] Build con todos los controles de la web (la UI ya usa el motor exacto: armas/ataque, enemigo, arcanos, Exilus, Progenitor, Incarnon, forzados, Riven, exhaustiva, an?lisis, estados, contribuciones y buffs; faltan selecci?n manual de slots/Auto arcanes y controles condicionales avanzados de arcanos).
-- [x] Comparador de Rivens con IC 95% pareado y veredicto de empate (flujo exacto `compare_rivens` conectado a la UI).
-- [ ] Páginas equivalentes de Inicio, Armas, Detalle, Build, Riven, Info y Changelog.
-- [x] Persistencia de escritorio equivalente (estado de Build/Riven/p?gina con eframe); no aplica URL web.
-- [ ] Tests UI automatizados (`egui_kittest`) y revisión visual en tamaños mínimos y 150% zoom.
+- [x] **Catálogo de Armas** exacto (commit `0689b88`): mismas columnas que la web (incluidas 11 avanzadas), ordenación por cualquier columna con nulos al final, búsqueda, clase, solo Incarnon, contadores, estado vacío con reset y detalle por arma con selector de ataque, tipos de daño con barras, disparo/munición o melee, rendimiento con ranking frente a todas las armas del slot, información general y enlaces wiki; acciones directas a Build y Comparador de Rivens.
+- [x] **Biblioteca** de 409 mods y 51 arcanos con búsqueda, filtros, estado de modelado, notas y enlaces wiki (página propia de escritorio; la web reparte esta información entre el detalle de Build y `/info`).
+- [x] **Build** con todos los controles y resultados de la web (Fases 4 y 5A, commits `90392ce`, `e6590d1`, `9c0e48e`):
+  - Arma/slot/modo de ataque; enemigo completo (facción, salud, escudo, armadura, tope, nivel base, nivel, Eximus, Steel Path, shield gate/recarga); duración de combate 30 s/1/2/5 min; tiempo de recarga; mods condicionales; puntos débiles 0/25/50/100 %.
+  - Exilus con descripción; arcano con selector (no modelados deshabilitados y con motivo), controles condicionales completos, `arcaneInfo`, wiki y Auto arcanos; Progenitor y Auto Progenitor; Incarnon EVO2–EVO4; hasta 8 mods forzados; Riven; mods no poseídos; búsqueda rápida o exhaustiva con presupuesto, progreso y cancelación.
+  - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods con marginal `% DPS ± IC 95 %` por slot, ranuras Exilus/Arcano, orden de elementos y elementos resultantes, sets, Stock vs. construida, estados/procs con efecto dinámico, panel de simulación de pelea (muertes, P10–P90, TTK simulado, primera muerte, daño efectivo, crítico, recargas, stacks dinámicos observados con `buffReport`, reparto de daño, gráfica DPS/s y «Ejecutar de nuevo»).
+- [x] **Comparador de Rivens** (commits `90392ce`, `9c0e48e`): dos Rivens con todos sus campos, arma/ataque, Incarnon, `ArcaneSlot` con condiciones (sin Auto arcanos) y objetivo/condiciones; salida con veredicto e IC 95 %, ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio, 8 mods, elementos y nota metodológica.
+- [x] **Páginas equivalentes**: Inicio, Armas (catálogo + detalle), Build, Comparar Rivens, Biblioteca, Info/Modelo y Cambios.
+- [x] **Persistencia** de escritorio equivalente (página, filtros de Armas, formularios de Build y Rivens con eframe); la URL compartible de la web no aplica en escritorio.
+- [ ] **Tests de UI automatizados** (`egui_kittest`) y **revisión visual** en tamaño mínimo 980×640, 1320×860 y zoom 150 %.
 
-## Auditoría de paridad actual
+## Verificación de paridad
 
-`cargo run --release -p warframe-core --example parity_audit` compara el motor analítico actual contra `engineCases` (sin arcanos en los casos de auditoría; caso 2 con `evoRl`):
+- `cargo test -p warframe-core`:
+  - `web_engine_parity`: 1 test con 40 comprobaciones del fixture (tolerancia 12/9 dígitos).
+  - `web_engine_combat_parity`: snapshot `fightSim` con semilla 12345 (tolerancia 12 dígitos).
+  - `web_engine_optimizer_parity`: 25 tests (optimizador, `finish`, contribuciones, exhaustiva, marginales, precisión, Rivens, buff report y snapshot estricto de Skana + Pressure Point forzado).
+  - `web_engine_arcane_info`: 6 tests de textos de arcanos y Exilus.
+  - `engine`: 9 tests históricos del motor anterior.
+- `cargo run --release -p warframe-core --example web_engine_audit`: `web_engine audit OK: 5 cases, 40 checks, all matching (beCloseTo 12/9 digits)`.
+  - Caso 1 Strun Wraith: DPS 1701,782661 · directo 1126,252107 · DoT 575,530554 · tasa 4,75 · crítico 1,86184 · TTK 11,516902.
+  - Caso 2 Strun Wraith + Hunter Munitions: DPS 1427,720594 · directo 285,853341 · DoT 1141,867253 · tasa 3,625 · crítico 1,2376 · TTK 15,654704.
+  - Caso 3 Soma Prime: DPS 1525,218051 · directo 1123,972735 · DoT 401,245316 · tasa 24 · crítico 5,2 · TTK 13,864756.
+  - Caso 4 Lex Prime: DPS 1783,912870 · directo 1319,823113 · DoT 464,089757 · tasa 2,08 · crítico 2,21 · TTK 12,794810.
+  - Caso 5 Skana Prime: DPS 908,826048 · directo 198,835601 · DoT 709,990447 · tasa 1,3 · crítico 3,25368 · TTK 23,503456.
+- `cargo test --workspace`: incluye core (9 + 6 + 1 + 25 + 1 + doctest) y app (mapeo/helpers, catálogo de armas, UI `egui_kittest`).
 
-| Caso | Arma | DPS | Directo | DoT | Crítico | Cadencia |
-|---|---|---:|---:|---:|---:|---:|
-| 1 | Strun Wraith | +1,3% | +0,0% | +3,7% | 0,0% | 0,0% |
-| 2 | Strun Wraith + HM | -0,1% | +0,0% | -0,1% | 0,0% | 0,0% |
-| 3 | Soma Prime | +0,9% | +0,0% | +3,4% | 0,0% | 0,0% |
-| 4 | Lex Prime | +0,0% | +0,1% | -0,1% | 0,0% | 0,0% |
-| 5 | Skana Prime | -0,1% | +0,0% | -0,1% | 0,0% | 0,0% |
+## Auditoría de features frente a la webapp
 
-Lectura:
-- Los casos simples de rifle/pistola/melee están muy cerca; el directo coincide casi exactamente.
-- El DoT con Blast tiene una desviación de +3–4% (fórmula de Blast pendiente de portar exactamente).
-- El caso 2 muestra `lam` menor porque la auditoría compara solo procs naturales; el DPS total coincide porque el motor ya suma HM/conversión en `proc_rate_arrays`.
-- La auditoría actual no aplica el arcano Flare del caso 1; hay que incorporar la construcción de arcanos del fixture para que sea fiel.
-- El motor de eventos, el optimizador y la UI todavía tienen divergencias funcionales grandes frente a la web; ver checklist.
+| Feature web | Estado en escritorio |
+|---|---|
+| Tabla de armas con todas las columnas y ranking | Portada (Fase 5B) |
+| Detalle de arma | Portado como panel de detalle |
+| Selector de arma/ataque | Portado |
+| Enemigo completo y stats por facción | Portado |
+| Duración, recarga, condicionales, weak points | Portados |
+| Exilus, arcano y condiciones del arcano | Portados |
+| Auto arcanos / Auto Progenitor | Portados |
+| Incarnon EVO2–EVO4 (4 Strun) | Portado |
+| Mods forzados (hasta 8) | Portado |
+| Riven en Build | Portado |
+| Búsqueda exhaustiva con progreso/cancelación | Portada (en hilo nativo) |
+| Marginal `% DPS` emparejado por slot/arcano/progenitor | Portado (en hilo nativo) |
+| Carrera Monte Carlo y análisis | Portados |
+| Simulación de pelea, stacks dinámicos y gráfica DPS/s | Portados (gráfica de línea; sin pestañas Statuses/Buffs separadas) |
+| Mods no poseídos | Portado |
+| Comparador de Rivens con IC y veredicto | Portado |
+| Biblioteca de mods/arcanos | Portada (página propia) |
+| Página de notas del modelo y changelog | Portadas |
+| URL compartible | No aplica (escritorio); persistencia local |
+| Tests E2E + axe de la web | Sustituidos por `egui_kittest` + revisión visual |
 
-## Fases propuestas
+## Fases
 
-1. **Paridad del motor analítico**: portar `sim.ts` y `fight.ts` exactamente, ampliar `parity_audit` a los 5 casos con arcanos y dejar `engineCases` como test de regresión con tolerancia 1e-9.
-2. **Paridad del motor de eventos**: portar `combat.ts` completo, incluyendo `fightSim` con semilla fija y el snapshot del fixture.
-3. **Optimizador y marginales**: portar `precision.ts`, `marginal.ts`, `model.ts`, `compare.ts` y `buffReport.ts`.
-4. **Paridad de UI/features**: completar biblioteca de mods, edición manual, gráfica de pelea, estados/buffs, `% DPS`, Riven compare con IC, Inicio/Detalle/Changelog.
-5. **Certificación 1.0**: tests de motor + UI + E2E, revisión visual y auditoría de features; solo entonces actualizar `Cargo.toml`, `README`, changelog y etiquetar `1.0.0`.
+1. **Paridad del motor analítico** — completada (`76967d1`).
+2. **Paridad del motor de eventos** — completada (`fc803ab`).
+3. **Optimizador, marginales, comparador y buff report** — completada (`eb38fc7`).
+4. **UI conectada al motor exacto** — completada (`90392ce`, `e6590d1`).
+5. **Paridad de UI/features** — en curso: 5A arcanos/Auto/marginales/pelea (`9c0e48e`), 5B catálogo de Armas exacto (`0689b88`); 5C tests `egui_kittest` y revisión visual en curso.
+6. **Certificación 1.0** — pendiente: actualizar versión/changelog, README/PARITY, construir release y verificar todo.
 
 ## Estado
 
-- **Fase 4 completada** (commit `90392ce`): Build y Comparador de Rivens de la UI ejecutan el motor exacto `web_engine`; la UI aproximada anterior ya no se usa en esas p?ginas.
-
-- `0.1.0`: app nativa funcional; motor aproximado; UI principal (Armas, Build, Rivens, Info). **No es 1.0.**
+- `0.1.0` en Cargo mientras se cierra la Fase 5; no se declara 1.0 hasta completar el checklist.
 - Rama `main`, repo local independiente; sin remoto.

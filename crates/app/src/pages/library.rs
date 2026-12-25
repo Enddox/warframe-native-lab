@@ -77,7 +77,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
         .unwrap_or(false);
 
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.heading(
             RichText::new("Biblioteca de mods y arcanos")
                 .size(24.0)
@@ -123,7 +123,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     ui.ctx()
-        .data_mut(|d| d.insert_temp(tab_id, if tab == Tab::Arcanes { 1 } else { 0 }));
+        .data_mut(|d| d.insert_temp(tab_id, if tab == Tab::Arcanes { 1u8 } else { 0u8 }));
     ui.ctx()
         .data_mut(|d| d.insert_temp(query_id, query.clone()));
     ui.ctx()
@@ -166,6 +166,11 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                                 })
                                 .inner_margin(egui::Margin::symmetric(8, 4))
                                 .show(ui, |ui| {
+                                    // Keep the "wiki ↗" link on-screen on narrow windows by
+                                    // trimming the summary to the remaining row width.
+                                    let max_chars = (((ui.available_width() - 465.0) / 6.0).floor()
+                                        as usize)
+                                        .clamp(24, 90);
                                     ui.horizontal(|ui| {
                                         ui.add_sized(
                                             [190.0, 18.0],
@@ -198,7 +203,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                                             format!("{brief} — {}", m.note)
                                         };
                                         ui.label(
-                                            RichText::new(truncate(&summary, 90))
+                                            RichText::new(truncate(&summary, max_chars))
                                                 .size(11.5)
                                                 .color(MUTED),
                                         );
@@ -245,6 +250,9 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                                 })
                                 .inner_margin(egui::Margin::symmetric(8, 4))
                                 .show(ui, |ui| {
+                                    let max_chars = (((ui.available_width() - 450.0) / 6.0).floor()
+                                        as usize)
+                                        .clamp(24, 100);
                                     ui.horizontal(|ui| {
                                         ui.add_sized(
                                             [190.0, 18.0],
@@ -264,7 +272,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                                             badge(ui, "desactivado", MUTED);
                                         }
                                         ui.label(
-                                            RichText::new(truncate(&a.note, 100))
+                                            RichText::new(truncate(&a.note, max_chars))
                                                 .size(11.5)
                                                 .color(MUTED),
                                         );
