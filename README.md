@@ -4,6 +4,15 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
 
 > Interfaz nativa con **egui/eframe 0.36**; motor, datos, optimizador y simulación en Rust puro. Sin navegador, sin WebView, sin JavaScript y sin conexión.
 
+## Descargar y usar
+
+**[⬇ Descargar la última versión (Releases)](https://github.com/Enddox/warframe-native-lab/releases/latest)** · gratuita y de código abierto (licencia MIT).
+
+1. Descarga `WarframeNativeLab-v1.0.0-windows-x64.zip` (o el `.exe` directo).
+2. Descomprime la carpeta (o guarda el `.exe` donde quieras) y ejecuta **`warframe-native.exe`**.
+3. No requiere instalación, cuenta ni conexión a internet. En Windows puede aparecer el aviso de SmartScreen por ser un ejecutable sin firma comercial: pulsa «Más información → Ejecutar de todas formas».
+4. En otros sistemas (Linux/macOS) o si prefieres compilarlo tú mismo, sigue las instrucciones de [Ejecutar](#ejecutar): necesitas Rust 1.95 o superior.
+
 ![Build optimizer](docs/screenshots/build-result.png)
 
 ## Qué incluye
@@ -131,3 +140,9 @@ La app es una herramienta de estimación basada en la wiki, no un simulador fram
 ## Créditos
 
 Datos y fórmulas verificadas contra la [WARFRAME Wiki](https://wiki.warframe.com/). Proyecto independiente sin afiliación con Digital Extremes.
+
+## Licencia
+
+Publicado bajo licencia [MIT](LICENSE): puedes descargarlo, usarlo, modificarlo y compartirlo libremente, también comercialmente, conservando el aviso de copyright. El software se ofrece «tal cual», sin garantías.
+
+Repositorio: [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) · App web original: [Enddox/warframe-autobuild](https://github.com/Enddox/warframe-autobuild) · Demo: [enddox.github.io](https://enddox.github.io/)

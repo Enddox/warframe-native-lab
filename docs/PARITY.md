@@ -79,4 +79,4 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 ## Estado
 
 - **Versión `1.0.0`** en Cargo y en la app. Checklist de aceptación completo.
-- Rama `main`, repo local independiente; sin remoto.
+- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con release público `v1.0.0` (Windows x64 + código fuente, licencia MIT).
