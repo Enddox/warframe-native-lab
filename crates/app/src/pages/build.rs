@@ -819,6 +819,45 @@ fn result_view(ui: &mut egui::Ui, res: &OptimizeResult, loading: bool, elapsed: 
     });
     ui.add_space(6.0);
 
+    card(ui, |ui| {
+        ui.label(
+            RichText::new("Estados y procs esperados")
+                .strong()
+                .color(TEXT),
+        );
+        ui.add_space(4.0);
+        egui::Grid::new("build_status_grid")
+            .num_columns(5)
+            .striped(true)
+            .spacing(egui::vec2(12.0, 4.0))
+            .show(ui, |ui| {
+                for h in ["Estado", "Proc/s", "Bonus DoT", "DPS DoT", "Pilas"] {
+                    ui.label(RichText::new(h).color(GOLD));
+                }
+                ui.end_row();
+                for (i, name) in warframe_core::types::DAMAGE_TYPES.iter().enumerate() {
+                    let rate = res.analytic.proc_rates[i];
+                    if rate <= 1e-9 {
+                        continue;
+                    }
+                    let dot = res.analytic.per_type.iter().find(|t| t.name == *name);
+                    ui.label(RichText::new(*name).color(TEXT));
+                    ui.label(format!("{rate:.2}"));
+                    ui.label(format!("{:+.0}%", res.cfg.proc_bonus[i] * 100.0));
+                    ui.label(
+                        dot.map(|t| format!("{:.0}", t.dps))
+                            .unwrap_or_else(|| "?".to_owned()),
+                    );
+                    ui.label(
+                        dot.map(|t| format!("{:.1}", t.stacks))
+                            .unwrap_or_else(|| "?".to_owned()),
+                    );
+                    ui.end_row();
+                }
+            });
+    });
+    ui.add_space(6.0);
+
     if !res.race.is_empty() {
         card(ui, |ui| {
             ui.label(
