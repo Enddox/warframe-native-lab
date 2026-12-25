@@ -18,6 +18,7 @@ Aplicación de escritorio **100% Rust** para consultar armas de Warframe, optimi
   - Búsqueda exhaustiva opcional con presupuesto de evaluaciones.
   - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods elegidos, estadísticas de build, reparto de daño y tabla de la carrera Monte Carlo.
 - **Comparador de Rivens**: dos Rivens completos, objetivo y condiciones propias; cada Riven se optimiza con sus mejores 7 mods y ambos resultados se comparan con el mismo motor y objetivo.
+- **Biblioteca**: todos los mods (409) y arcanos (51) con b?squeda, filtros, estado de modelado, resumen y enlace a la wiki.
 - **Info / Modelo**: explicación del motor, límites y datos integrados.
 - **Persistencia**: selección de arma, objetivo, Riven, mods forzados y página se guardan con el almacenamiento de eframe.
 - **Interfaz**: tema oscuro inspirado en Warframe, widgets etiquetados y navegación por teclado estándar de egui. El cálculo pesado corre en hilos con canal de resultados y `ctx.request_repaint()`, nunca en el hilo de UI.
@@ -73,7 +74,7 @@ warframe-autobuild-rs/
 │       ├── src/app.rs           # estado, hilos, persistencia, navegación
 │       ├── src/theme.rs         # tema oscuro
 │       ├── src/widgets.rs       # tarjetas, barras, combo, formulario Riven
-│       └── src/pages/           # weapons, build, riven, info
+│       └── src/pages/           # weapons, build, riven, library, info
 ├── docs/screenshots/            # capturas reales de la app
 └── Cargo.toml                   # workspace
 ```

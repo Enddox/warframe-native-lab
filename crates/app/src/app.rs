@@ -293,7 +293,13 @@ impl eframe::App for WarframeApp {
                         .color(egui::Color32::from_rgb(221, 197, 125)),
                 );
                 ui.separator();
-                for page in [Page::Weapons, Page::Build, Page::Riven, Page::Info] {
+                for page in [
+                    Page::Weapons,
+                    Page::Build,
+                    Page::Riven,
+                    Page::Library,
+                    Page::Info,
+                ] {
                     if ui
                         .selectable_label(self.page == page, page.label())
                         .clicked()
@@ -358,6 +364,7 @@ impl eframe::App for WarframeApp {
                 Page::Weapons => pages::weapons::show(self, ui),
                 Page::Build => pages::build::show(self, ui),
                 Page::Riven => pages::riven::show(self, ui),
+                Page::Library => pages::library::show(self, ui),
                 Page::Info => pages::info::show(self, ui),
             }
         });

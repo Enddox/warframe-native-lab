@@ -14,6 +14,7 @@ La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero toda
 
 ### Interfaz y features
 - [ ] Catálogo con todas las columnas, ordenación, rangos, filtros y detalle de arma de la web.
+- [x] Biblioteca de mods y arcanos con búsqueda y enlaces wiki (faltan filtros avanzados y acciones de la web).
 - [ ] Build con todos los controles, biblioteca de mods, selección manual, mods forzados, Riven, Exilus, arcanos Auto/manuales, sets, condicionales, pasivas, todos los escenarios, gráfica de pelea, estados, buffs, marginales `% DPS` e historial de acciones.
 - [ ] Comparador de Rivens con IC 95% pareado y veredicto de empate, no solo diferencia de TTK.
 - [ ] Páginas equivalentes de Inicio, Armas, Detalle, Build, Riven, Info y Changelog.

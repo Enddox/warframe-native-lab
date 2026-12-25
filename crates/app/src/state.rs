@@ -13,6 +13,7 @@ pub enum Page {
     Weapons,
     Build,
     Riven,
+    Library,
     Info,
 }
 
@@ -22,6 +23,7 @@ impl Page {
             Self::Weapons => "Armas",
             Self::Build => "Build",
             Self::Riven => "Comparar Rivens",
+            Self::Library => "Biblioteca",
             Self::Info => "Info / Modelo",
         }
     }
