@@ -89,14 +89,6 @@ pub fn fmt_num(v: f64, decimals: usize) -> String {
     }
 }
 
-pub fn fmt_time(v: f64) -> String {
-    if !v.is_finite() {
-        "—".to_owned()
-    } else {
-        format!("{v:.2} s")
-    }
-}
-
 pub fn fmt_pct(v: f64, decimals: usize) -> String {
     format!("{:.decimals$}%", v * 100.0)
 }

@@ -1,22 +1,29 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use warframe_core::DataStore;
-use warframe_core::optimize::{OptimizeResult, exhaustive_search, optimize};
+use warframe_core::web_engine::compare::{compare_rivens, riven_has_stats};
+use warframe_core::web_engine::model::{
+    BuildAnalysis, BuildResult, ExhaustiveProgress, analyze, context, finish, optimize,
+    optimize_default, run_exhaustive_with,
+};
+use warframe_core::web_engine::{WebCatalog, catalog};
 
 use crate::pages;
 use crate::state::{
-    BuildForm, BuildPageState, Page, RivenForm, RivenPageState, WorkerMsg, arcane_by_name,
-    fixed_mods, make_optimize_config, weapon_arcane_names,
+    BuildForm, BuildOutcome, BuildPageState, Page, RivenForm, RivenPageState, WorkerMsg,
 };
 use crate::theme;
 
 pub struct WarframeApp {
     pub data: Arc<DataStore>,
+    /// Exact web-engine catalog (weapons, mods, arcanes, enemies, Incarnon).
+    pub web: Option<&'static WebCatalog>,
     pub data_error: Option<String>,
     pub page: Page,
     pub weapons: pages::weapons::WeaponsPageState,
@@ -37,15 +44,25 @@ struct PersistedState {
 impl WarframeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
-        let (data, data_error) = match DataStore::load_embedded() {
+        let (data, mut data_error) = match DataStore::load_embedded() {
             Ok(d) => (Arc::new(d), None),
             Err(e) => (Arc::new(DataStore::empty()), Some(e)),
         };
+        let web = match catalog() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                if data_error.is_none() {
+                    data_error = Some(format!("Catálogo del motor exacto: {e}"));
+                }
+                None
+            }
+        };
         let mut app = Self {
             weapons: pages::weapons::WeaponsPageState::new(),
-            build: BuildPageState::new(&data),
-            riven: RivenPageState::new(&data),
+            build: BuildPageState::new(web),
+            riven: RivenPageState::new(web),
             data,
+            web,
             data_error,
             page: Page::Weapons,
             show_about: false,
@@ -58,77 +75,96 @@ impl WarframeApp {
             app.weapons = saved.weapons;
             if let Some(form) = saved.build_form {
                 app.build.form = form;
-                app.build.form.ensure_weapon(&app.data);
+                if let Some(cat) = app.web {
+                    app.build.form.ensure_weapon(cat);
+                }
                 app.build.result = None;
             }
             if let Some(form) = saved.riven_form {
                 app.riven.form = form;
-                app.riven.form.ensure_weapon(&app.data);
+                if let Some(cat) = app.web {
+                    app.riven.form.ensure_weapon(cat);
+                }
                 app.riven.result = None;
             }
         }
         app
     }
 
+    fn handle_build_result(&mut self, res: Result<BuildOutcome, String>) {
+        self.build.rx = None;
+        self.build.loading = false;
+        self.build.exhaustive_progress = None;
+        match res {
+            Ok(r) => {
+                self.build.result = Some(r);
+                self.build.error = None;
+            }
+            Err(e) => self.build.error = Some(e),
+        }
+    }
+
     fn poll_workers(&mut self) {
-        // Build/exhaustive worker
-        if self.build.rx.is_some() {
-            let msg = self.build.rx.as_ref().map(Receiver::try_recv);
-            match msg {
-                Some(Ok(WorkerMsg::Build(res))) | Some(Ok(WorkerMsg::Exhaustive(res))) => {
-                    self.build.rx = None;
-                    self.build.loading = false;
-                    match res {
-                        Ok(r) => {
-                            self.build.result = Some(r);
-                            self.build.error = None;
+        if let Some(rx) = self.build.rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(WorkerMsg::ExhaustiveProgress(p)) => {
+                        if self.build.loading {
+                            self.build.exhaustive_progress = Some(p);
                         }
-                        Err(e) => self.build.error = Some(e),
+                    }
+                    Ok(WorkerMsg::Build(res)) | Ok(WorkerMsg::Exhaustive(res)) => {
+                        self.handle_build_result(res);
+                        break;
+                    }
+                    Ok(WorkerMsg::Riven(_)) => {}
+                    Err(TryRecvError::Empty) => {
+                        self.build.rx = Some(rx);
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.build.loading = false;
+                        self.build.exhaustive_progress = None;
+                        self.build.error = Some(
+                            "El hilo de cálculo terminó sin devolver resultado. Prueba otra vez."
+                                .to_owned(),
+                        );
+                        break;
                     }
                 }
-                Some(Err(TryRecvError::Empty)) => {}
-                Some(Err(TryRecvError::Disconnected)) => {
-                    self.build.rx = None;
-                    self.build.loading = false;
-                    self.build.error = Some(
-                        "El hilo de cálculo terminó sin devolver resultado. Prueba otra vez."
-                            .to_owned(),
-                    );
-                }
-                Some(Ok(WorkerMsg::Riven(_))) => {}
-                None => {}
             }
         }
-        // Riven compare worker
-        if self.riven.rx.is_some() {
-            let msg = self.riven.rx.as_ref().map(Receiver::try_recv);
-            match msg {
-                Some(Ok(WorkerMsg::Riven(res))) => {
-                    self.riven.rx = None;
-                    self.riven.loading = false;
-                    match res {
-                        Ok(r) => {
-                            self.riven.result = Some(r);
-                            self.riven.error = None;
+        if let Some(rx) = self.riven.rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(WorkerMsg::Riven(res)) => {
+                        self.riven.rx = None;
+                        self.riven.loading = false;
+                        match res {
+                            Ok(r) => {
+                                self.riven.result = Some(r);
+                                self.riven.error = None;
+                            }
+                            Err(e) => self.riven.error = Some(e),
                         }
-                        Err(e) => self.riven.error = Some(e),
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => {
+                        self.riven.rx = Some(rx);
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.riven.rx = None;
+                        self.riven.loading = false;
+                        self.riven.error = Some(
+                            "El hilo de comparación terminó sin devolver resultado. Prueba otra vez."
+                                .to_owned(),
+                        );
+                        break;
                     }
                 }
-                Some(Err(TryRecvError::Empty)) => {}
-                Some(Err(TryRecvError::Disconnected)) => {
-                    self.riven.rx = None;
-                    self.riven.loading = false;
-                    self.riven.error = Some(
-                        "El hilo de comparación terminó sin devolver resultado. Prueba otra vez."
-                            .to_owned(),
-                    );
-                }
-                Some(Ok(_)) => {}
-                None => {}
             }
-        }
-        if self.build.loading || self.riven.loading {
-            // Workers request a repaint when they finish; this keeps spinners and elapsed timers alive.
         }
     }
 
@@ -138,48 +174,61 @@ impl WarframeApp {
         }
         self.build.error = None;
         self.build.result = None;
-        self.build.loading_label = if exhaustive {
-            "Búsqueda exhaustiva y simulación…".to_owned()
-        } else {
-            "Optimizando build y ejecutando simulación…".to_owned()
+        self.build.exhaustive_progress = None;
+        let Some(cat) = self.web else {
+            self.build.error =
+                Some("El catálogo del motor exacto no está disponible.".to_owned());
+            return;
         };
-        let data = self.data.clone();
+        self.build.loading_label = if exhaustive {
+            "Búsqueda exhaustiva y simulación exacta…".to_owned()
+        } else {
+            "Optimizando build y ejecutando simulación exacta…".to_owned()
+        };
         let form = self.build.form.clone();
         let fast = self.build.fast;
         let budget = self.build.exhaustive_budget;
         let (tx, rx) = channel();
         let ctx_worker = ctx.clone();
+        let tx_progress = tx.clone();
+        let ctx_progress = ctx.clone();
         let started = std::time::Instant::now();
         self.build.started = Some(started);
         self.build.loading = true;
         self.build.rx = Some(rx);
         self.build.exhaustive = exhaustive;
-        let job = move || -> Result<OptimizeResult, String> {
-            let weapon = data
-                .weapon(form.weapon_slot, &form.weapon_name)
-                .cloned()
-                .ok_or_else(|| "Selecciona un arma válida.".to_owned())?;
-            let attack_idx = form
-                .attack_index
-                .min(weapon.entries.len().saturating_sub(1));
-            let enemy = form.enemy_stats(&data);
-            let opts = form.build_options(&data, &enemy);
-            let fixed = fixed_mods(&data, &weapon, attack_idx, &form);
-            let arcane = arcane_by_name(&data, &form.arcane_name).filter(|a| {
-                weapon_arcane_names(&data, &weapon)
-                    .iter()
-                    .any(|n| n == &a.name)
-            });
-            let cfg = make_optimize_config(fast);
-            if exhaustive {
-                Ok(exhaustive_search(
-                    &data, &weapon, attack_idx, &enemy, &opts, arcane, &fixed, budget,
-                ))
+        let job = move || -> Result<BuildOutcome, String> {
+            let (weapon, state) = form.to_web_state(cat, exhaustive, budget)?;
+            let bctx = context(cat, &weapon, state.idx, &state);
+            let result: BuildResult = if exhaustive {
+                // Web `startExhaustive`: heuristic build first, then one-by-one combinations with
+                // cancellable progress; the exhaustive info is attached by `finish`.
+                let heur = optimize_default(&bctx, &bctx.lib);
+                let tx_p = tx_progress.clone();
+                let ctx_p = ctx_progress.clone();
+                let mut on_progress = move |p: ExhaustiveProgress| {
+                    let _ = tx_p.send(WorkerMsg::ExhaustiveProgress(p));
+                    ctx_p.request_repaint();
+                };
+                let never_cancel = || false;
+                let (mods, info) = run_exhaustive_with(
+                    &bctx,
+                    &heur,
+                    state.budget,
+                    &mut on_progress,
+                    &never_cancel,
+                );
+                finish(cat, &bctx, &mods, Some(info))
             } else {
-                Ok(optimize(
-                    &data, &weapon, attack_idx, &enemy, &opts, arcane, &fixed, &cfg,
-                ))
-            }
+                let mut env = json!({});
+                let chosen = optimize(&bctx, &bctx.lib, &mut env, false);
+                finish(cat, &bctx, &chosen, None)
+            };
+            // `fast` only trims the final Monte Carlo run count; the optimizer itself is the exact
+            // standard (non-thorough) web flow.
+            let runs = if fast { Some(24) } else { None };
+            let analysis: BuildAnalysis = analyze(&result, None, runs, None);
+            Ok(BuildOutcome { result, analysis })
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
@@ -204,43 +253,32 @@ impl WarframeApp {
         }
         self.riven.error = None;
         self.riven.result = None;
-        if !self.riven.form.a.has_stats() || !self.riven.form.b.has_stats() {
+        let Some(cat) = self.web else {
+            self.riven.error =
+                Some("El catálogo del motor exacto no está disponible.".to_owned());
+            return;
+        };
+        let form = self.riven.form.clone();
+        let (weapon, base, a, b) = match form.to_web_compare(cat) {
+            Ok(v) => v,
+            Err(e) => {
+                self.riven.error = Some(e);
+                return;
+            }
+        };
+        // Same validation as the web `rivenHasStats`: at least one non-zero RV field.
+        if !riven_has_stats(&a) || !riven_has_stats(&b) {
             self.riven.error =
                 Some("Cada Riven necesita al menos una estadística distinta de cero.".to_owned());
             return;
         }
-        let data = self.data.clone();
-        let form = self.riven.form.clone();
         let (tx, rx) = channel();
         let ctx_worker = ctx.clone();
         self.riven.started = Some(std::time::Instant::now());
         self.riven.loading = true;
         self.riven.rx = Some(rx);
-        let job = move || -> Result<(OptimizeResult, OptimizeResult), String> {
-            let weapon = data
-                .weapon(form.weapon_slot, &form.weapon_name)
-                .cloned()
-                .ok_or_else(|| "Selecciona un arma válida.".to_owned())?;
-            let attack_idx = form
-                .attack_index
-                .min(weapon.entries.len().saturating_sub(1));
-            let enemy = form.enemy_stats(&data);
-            let opts = form.build_options(&data, &enemy);
-            let arcane = arcane_by_name(&data, &form.arcane_name).filter(|a| {
-                weapon_arcane_names(&data, &weapon)
-                    .iter()
-                    .any(|n| n == &a.name)
-            });
-            let cfg = make_optimize_config(false);
-            let a_mods = vec![form.a.to_mod(weapon.slot)];
-            let b_mods = vec![form.b.to_mod(weapon.slot)];
-            let a = optimize(
-                &data, &weapon, attack_idx, &enemy, &opts, arcane, &a_mods, &cfg,
-            );
-            let b = optimize(
-                &data, &weapon, attack_idx, &enemy, &opts, arcane, &b_mods, &cfg,
-            );
-            Ok((a, b))
+        let job = move || -> Result<warframe_core::web_engine::compare::CompareResult, String> {
+            compare_rivens(cat, &weapon, &base, &a, &b)
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
@@ -330,7 +368,7 @@ impl eframe::App for WarframeApp {
                 } else {
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} armas · {} mods · {} arcanos · {} enemigos · motor Rust nativo",
+                            "{} armas · {} mods · {} arcanos · {} enemigos · motor exacto Rust nativo",
                             self.data.primary.len()
                                 + self.data.secondary.len()
                                 + self.data.melee.len(),
@@ -389,8 +427,10 @@ impl eframe::App for WarframeApp {
                     );
                     ui.add_space(6.0);
                     ui.label(
-                        "El motor es una implementación nativa inspirada en el modelo verificado \
-                         de la web; algunas mecánicas avanzadas se aproximan (ver pestaña Info).",
+                        "Build y Comparador de Rivens usan el port nativo exacto del motor de la \
+                         web (analítico, eventos deterministas, fightSim Monte Carlo, optimizador, \
+                         marginales y búsqueda exhaustiva). Las mecánicas no modeladas se detallan \
+                         en la pestaña Info.",
                     );
                 });
         }

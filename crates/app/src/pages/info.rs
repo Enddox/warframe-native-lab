@@ -12,7 +12,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             ui.add_space(6.0);
             ui.heading(RichText::new("Warframe Native Lab · modelo y límites").size(24.0).color(TEXT));
             ui.label(
-                RichText::new("Aplicación de escritorio 100% Rust. Motor local, sin navegador, sin JavaScript y sin conexión.")
+                RichText::new("Aplicación de escritorio 100% Rust. Motor exacto local, sin navegador, sin JavaScript y sin conexión.")
                     .color(MUTED),
             );
             ui.add_space(12.0);
@@ -23,12 +23,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 for line in [
                     "Catálogo completo de 623 armas (202 primarias, 157 secundarias, 264 melee) con estadísticas y modos de ataque.",
                     "409 mods primarios/secundarios/melee, con filtros de clase, arma, trigger, exclusiones, condicionales y mods forzados.",
-                    "51 arcanos de arma; los modelados se aplican con aproximaciones explícitas para sus mecánicas de stacks.",
-                    "Optimizador de precisión: haz sobre el modelo analítico, cribado determinista de eventos, pulido por intercambios y carrera Monte Carlo adaptativa con el simulador estocástico.",
-                    "Selector de enemigo, facción, nivel, Eximus, Steel Path, weak point hits, shield gate opcional y tope de armadura.",
+                    "51 arcanos de arma; se modelan los mismos que la webapp y los no modelados se muestran con su motivo en la Biblioteca.",
+                    "Optimizador de precisión exacto: haz sobre el modelo analítico, cribado determinista de eventos, pulido por intercambios y carrera Monte Carlo adaptativa con fightSim; búsqueda exhaustiva por combinaciones con presupuesto Fast/Deep/Maximum/Complete.",
+                    "Build y Comparador de Rivens usan el motor exacto en hilos nativos: DPS analítico/directo/DoT, TTK determinista, TTK Monte Carlo, reparto de daño, estados/procs, stock vs. built, marginales emparejados con IC 95% y veredicto.",
+                    "Selector de enemigo, facción, nivel, Eximus, Steel Path, weak point hits, shield gate/recarga opcional y tope de armadura; stats restringidas por facción como en la web.",
                     "Incarnon Genesis para Strun, Mk1-Strun, Strun Wraith y Strun Prime (EVO2–EVO4).",
-                    "Comparador de Rivens: cada Riven se optimiza rodeado de sus mejores 7 mods y ambos se simulan con el mismo objetivo.",
-                    "Cálculo en hilos nativos con Rayon: la interfaz nunca se bloquea durante optimizaciones o comparaciones.",
+                    "Cálculo en hilos nativos: la interfaz nunca se bloquea durante optimizaciones o comparaciones; la búsqueda exhaustiva y la comparación de Rivens informan del progreso o del tiempo transcurrido.",
                 ] {
                     ui.label(RichText::new(format!("• {line}")).color(TEXT));
                 }
@@ -36,24 +36,35 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             ui.add_space(8.0);
 
             card(ui, |ui| {
-                ui.label(RichText::new("Motor de daño").size(17.0).strong().color(GOLD));
+                ui.label(RichText::new("Motor de daño exacto").size(17.0).strong().color(GOLD));
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "El modelo analítico calcula DPS esperado con pilas de Puncture, Viral, Corrosive, Cold y Heat, \
-                         armadura escalada, resistencia de facción y DoTs de Slash, Heat, Toxin, Electricity, Gas y Blast. \
-                         El motor de eventos ejecuta disparos, recargas, cargadores, procs, ticks de DoT, muertes y \
-                         reapariciones con todos los stacks del jugador persistentes. La carrera Monte Carlo usa tiradas \
-                         reales de crítico, multishot, estado y conversión, con semillas comunes entre candidatas.",
+                        "Build y Comparador de Rivens ejecutan el port Rust exacto de los motores de la webapp: \
+                         sim.ts (modelo analítico en estado estacionario), fight.ts (engage analítico), \
+                         combat.ts (motor de eventos determinista y fightSim estocástico), precision.ts (carrera \
+                         Monte Carlo), marginal.ts (estudios emparejados), buffReport.ts y model.ts/compare.ts \
+                         (contexto, optimizador, búsqueda exhaustiva y comparación de Rivens).",
                     )
                     .color(TEXT),
                 );
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "Hunter Munitions: el Slash forzado usa el multiplicador crítico condicionado al crítico en los \
-                         motores de expectativas y el tier real en el estocástico. La superposición con Hemorrhage / \
-                         Internal Bleeding se cuenta como un solo Slash forzado (a + b − a·b).",
+                        "El modelo analítico calcula DPS esperado con Puncture, Viral, Corrosive, Cold, Heat, \
+                         Tau, DoTs y armadura escalada. El motor de eventos ejecuta disparos, recargas, \
+                         cargadores, procs, ticks de DoT, muertes y reapariciones con todos los stacks del \
+                         jugador persistentes. La carrera Monte Carlo usa tiradas reales de crítico, multishot, \
+                         estado y conversión, con semillas comunes entre candidatas.",
+                    )
+                    .color(TEXT),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Hunter Munitions: el Slash forzado usa el multiplicador crítico condicionado al crítico \
+                         en los motores de expectativas y el tier real en el estocástico. La superposición con \
+                         Hemorrhage / Internal Bleeding se cuenta como un solo Slash forzado (a + b − a·b).",
                     )
                     .color(CYAN),
                 );
@@ -61,17 +72,17 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             ui.add_space(8.0);
 
             card(ui, |ui| {
-                ui.label(RichText::new("Límites y aproximaciones").size(17.0).strong().color(GOLD));
+                ui.label(RichText::new("Límites reales y datos no modelados").size(17.0).strong().color(GOLD));
                 ui.add_space(4.0);
                 for line in [
-                    "Los arcanos con stacks dinámicos (Merciless, Flare, Frostbite/Blight, Crux, Chipflip, Enervate, Plated Round, etc.) se aproximan en el modelo analítico con su uptime o valor medio; el simulador de eventos usa esos valores medios en lugar de temporizadores por arcano.",
-                    "Los mods condicionales se cuentan activos o a pilas completas con la casilla «Mods condicionales»; no se simulan sus disparadores temporales. Las pilas de Galvanized por muerte se representan mediante el valor estático del mod.",
-                    "El multiplicador crítico de Enervate se aproxima por su valor medio de ciclo; el simulador estocástico no lleva el reinicio de 6 críticos grandes de Enervate.",
-                    "El modelo analítico usa una curva esperada de Puncture y estados; no simula la correlación exacta entre Puncture y el crítico dentro de un mismo golpe.",
-                    "Blast se aproxima como una detonación única tras su mecha; no se modela el apilado de 10 cargas con daño en área.",
-                    "No se modelan: daño de área a otros enemigos, encadenamiento de haces, habilidades enemigas, punch-through, munición máxima/recogidas, ni el resto de Incarnon Genesis fuera de las cuatro variantes Strun.",
-                    "El escudo enemigo con shield gate es una aproximación simple (0,1 s / 5% de fuga para daño directo; los DoTs lo ignoran); no se modela la regeneración de escudo.",
-                    "El catálogo, los datos y las fórmulas están inspirados en la web verificada; esta app es una estimación, no un simulador frame-perfect del juego.",
+                    "Armas: se modela daño a un objetivo; no hay daño en área a otros enemigos, encadenamiento de haces, habilidades enemigas, punch-through, recogida de munición ni la munición máxima como recurso.",
+                    "Incarnon Genesis: solo las cuatro variantes Strun tienen datos EVO2–EVO4; no se modela la carga/transformación, el cargador separado de Incarnon ni EVO2 en la fila AoE. El resto de armas Incarnon no tiene evoluciones.",
+                    "Mods y arcanos: los marcados modeled:false en los datos (Exilus/utilidad y algunos arcanos) se listan con su motivo pero no puntúan. Los mods condicionales se cuentan activos o a pilas completas con «Mods condicionales»; las pilas dinámicas de Galvanized y arcanos se simulan por disparo en fightSim y con su valor de equilibrio en el analítico.",
+                    "Escudo enemigo: el shield gate y la regeneración son un interruptor opcional apagado por defecto; las constantes no publicadas por la wiki son aproximaciones documentadas (0,1 s / 5% de fuga para daño directo, retardo y tasa de regeneración; Toxin y weak points lo saltan y los DoTs lo ignoran).",
+                    "Armadura: tope global 2700 (90% de reducción) más campo opcional de tope por unidad; el enemigo personalizado usa las fórmulas de escalado de la wiki, no las stats de una unidad concreta.",
+                    "Rivens: las estadísticas se interpretan como porcentajes tal como los muestra el juego. El comparador limpia Riven, mods forzados, auto arcano/elemento, bono Progenitor y exhaustivo del estado base para ambas builds, igual que la web, y solo declara ganador si el IC 95% de la diferencia emparejada excluye 0.",
+                    "El único objetivo disponible es «Fastest kill» (menor tiempo de muerte contando todos los estados); no hay objetivos separados de crítico o estado.",
+                    "El catálogo, los datos y las fórmulas provienen de la webapp verificada; esta app es una herramienta de estimación basada en la wiki, no un simulador frame-perfect del juego.",
                 ] {
                     ui.label(RichText::new(format!("• {line}")).color(TEXT));
                 }
@@ -110,10 +121,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "warframe-core: crate puro sin UI, datos embebidos, catálogo, enemigos, configuración de builds, \
-                         analítico, combate determinista/estocástico, optimizador y Rivens.\n\
-                         warframe-native: frontend egui/eframe con navegación, catálogo, Build, Comparador de Rivens e Info. \
-                         El motor se ejecuta en hilos nativos y la UI se repinta al recibir el resultado.",
+                        "warframe-core: crate puro sin UI, datos embebidos, catálogo y motor exacto en \
+                         web_engine (sim, fight, combat, precision, marginal, model, compare, buff_report); \
+                         conserva además el motor nativo antiguo para compatibilidad y tests.\n\
+                         warframe-native: frontend egui/eframe con navegación, catálogo, Build, Comparador de \
+                         Rivens e Info. Build y Comparador de Rivens usan web_engine y el catálogo embebido; \
+                         el cálculo se ejecuta en hilos nativos y la UI se repinta al recibir el resultado.",
                     )
                     .color(TEXT),
                 );

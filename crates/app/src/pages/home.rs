@@ -70,7 +70,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     ui.label(
                         RichText::new(
                             "Elige arma, objetivo, arcano, Exilus, Incarnon, mods forzados y Riven. \
-                             El motor analítico busca, el determinista criba y Monte Carlo decide.",
+                             El motor exacto: analítico busca, determinista criba y Monte Carlo decide.",
                         )
                         .color(MUTED),
                     );
@@ -116,11 +116,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Estado de paridad").size(17.0).strong().color(GOLD));
                 ui.label(
                     RichText::new(
-                        "Fase 1 y Fase 2 completadas: el port exacto de sim.ts, fight.ts y combat.ts \
-                         coincide con el fixture web (40/40 comprobaciones analíticas y snapshot \
-                         fightSim de semilla fija). Fase 3 (optimizador/marginales) en curso; la UI \
-                         se conectará al motor exacto al cerrar la paridad. Versión 0.1.0; 1.0 solo \
-                         cuando se cumpla todo el checklist de docs/PARITY.md.",
+                        "Fases 1–4 completadas: el port exacto de sim.ts, fight.ts y combat.ts coincide con \
+                         el fixture web (40/40 comprobaciones analíticas y snapshot fightSim de semilla fija), \
+                         y web_engine incluye el optimizador, los marginales, la comparación de Rivens y el \
+                         buff report exactos. La UI de Build y Comparador de Rivens ya ejecuta ese motor en \
+                         hilos nativos. Versión 0.1.0; 1.0 solo cuando se cumpla todo el checklist de \
+                         docs/PARITY.md. Los límites reales de modelado están en Info.",
                     )
                     .size(12.5)
                     .color(TEXT),

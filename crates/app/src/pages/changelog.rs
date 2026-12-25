@@ -26,11 +26,12 @@ const ENTRIES: &[Entry] = &[
     Entry {
         version: "paridad",
         date: "25 dic 2026",
-        title: "Camino a 1.0",
+        title: "Camino a 1.0 · Fase 4",
         body: &[
-            "Port exacto de sim.ts y fight.ts en web_engine (40/40 comprobaciones contra el fixture).",
-            "Fase 2 en curso: port exacto de combat.ts y fightSim con semilla fija.",
-            "Pendiente: optimizador/marginales exactos, integración total en la UI y features restantes.",
+            "Port exacto de sim.ts, fight.ts, combat.ts y fightSim en web_engine (40/40 comprobaciones y snapshot de semilla fija).",
+            "Fase 3 completada: optimizador, estudios marginales, comparación de Rivens, búsqueda exhaustiva y buff report exactos con paridad contra la webapp.",
+            "Fase 4: la UI nativa de Build y Comparador de Rivens usa el catálogo y el motor exactos en hilos nativos, con progreso en la búsqueda exhaustiva.",
+            "Pendiente: checklist de docs/PARITY.md y features restantes. Los límites reales de modelado se listan en Info.",
         ],
     },
 ];

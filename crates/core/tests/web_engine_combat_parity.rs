@@ -37,10 +37,11 @@ fn web_engine_fight_sim_matches_fixture() {
         })
         .unwrap_or_default();
     let mods = cat.mods_by_names(&mod_names).expect("mods");
-    let base = cat
-        .prepare_weapon("Primary", name)
-        .expect("prepare_weapon");
-    let opts = case.get("opts").cloned().unwrap_or_else(|| serde_json::json!({}));
+    let base = cat.prepare_weapon("Primary", name).expect("prepare_weapon");
+    let opts = case
+        .get("opts")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
     let cfg = configure(&base, &mods, &opts);
 
     let t = case.get("T").and_then(Value::as_f64).expect("T");
@@ -89,7 +90,10 @@ fn web_engine_fight_sim_matches_fixture() {
     for (k, ev) in exp_procs {
         let expected = ev.as_f64().expect("proc value");
         let actual = *res.procs.get(k).unwrap_or_else(|| {
-            panic!("missing proc {k}: actual={:?} expected={:?}", res.procs, exp_procs)
+            panic!(
+                "missing proc {k}: actual={:?} expected={:?}",
+                res.procs, exp_procs
+            )
         });
         assert!(
             close_to(actual, expected, 12),

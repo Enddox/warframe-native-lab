@@ -1,16 +1,126 @@
 use eframe::egui::{self, RichText, Stroke};
-use warframe_core::optimize::OptimizeResult;
-use warframe_core::{DataStore, Slot};
+use serde_json::Value;
+use warframe_core::Slot;
+use warframe_core::web_engine::WebCatalog;
+use warframe_core::web_engine::compare::{
+    CompareResult, ComparedBuild, WinnerKind, riven_has_stats,
+};
+use warframe_core::web_engine::model::{self, fx_text, RivenState};
+use warframe_core::web_engine::sim;
 
 use crate::app::WarframeApp;
-use crate::state::weapon_arcane_names;
+use crate::state::{
+    RivenForm, arcane_note, faction_keys, faction_stat_note, riven_state_from_stats,
+    usable_arcane_names,
+};
 use crate::theme::{ACCENT, BORDER, CARD, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    badge, card, combo, combo_index, fmt_num, fmt_time, primary_button, riven_form, stat_line,
-    stat_tile,
+    badge, card, combo, combo_index, fmt_num, primary_button, riven_form, stat_line, stat_tile,
 };
 
-fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
+fn num(v: &Value, k: &str) -> f64 {
+    sim::get_num(v, k)
+}
+
+fn txt<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn fmt_ttk(v: f64, capped: bool) -> String {
+    if !v.is_finite() {
+        return "∞".to_owned();
+    }
+    let base = if v >= 600.0 {
+        format!("{:.1} min", v / 60.0)
+    } else if v >= 100.0 {
+        format!("{v:.0} s")
+    } else {
+        format!("{v:.1} s")
+    };
+    if capped { format!("~{base}") } else { base }
+}
+
+fn fmt_gain(g: f64) -> String {
+    if !g.is_finite() {
+        return "—".to_owned();
+    }
+    if g.abs() >= 1000.0 {
+        format!("{:+.1}k", g / 1000.0)
+    } else {
+        format!("{g:+.1}")
+    }
+}
+
+fn fmt_ci(ci: Option<f64>) -> String {
+    match ci {
+        Some(c) if c.is_finite() => {
+            if c < 0.05 {
+                "<0.1".to_owned()
+            } else if c >= 1000.0 {
+                format!("{:.1}k", c / 1000.0)
+            } else {
+                format!("{c:.1}")
+            }
+        }
+        _ => "?".to_owned(),
+    }
+}
+
+fn incarnon_panel(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RivenForm) {
+    let Some(inc) = cat
+        .incarnon_weapons()
+        .and_then(|weapons| weapons.get(&form.weapon_name))
+    else {
+        return;
+    };
+    ui.separator();
+    ui.label(
+        RichText::new("Incarnon Genesis · EVO2–EVO4")
+            .strong()
+            .color(GOLD),
+    );
+    let slots = [
+        (0usize, "EVO2", "evo2"),
+        (1, "EVO3", "evo3"),
+        (2, "EVO4", "evo4"),
+    ];
+    for (slot, label, key) in slots {
+        let Some(list) = inc.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        if list.is_empty() {
+            continue;
+        }
+        let mut options = vec!["(ninguno)".to_owned()];
+        options.extend(
+            list.iter()
+                .map(|p| txt(p, "name").to_owned())
+                .filter(|n| !n.is_empty()),
+        );
+        let mut pick = if form.incarnon[slot] < 0 {
+            0
+        } else {
+            (form.incarnon[slot] as usize + 1).min(options.len() - 1)
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(12.0).color(MUTED));
+            if combo_index(ui, &format!("riven_inc_{slot}"), &mut pick, &options) {
+                form.incarnon[slot] = if pick == 0 { -1 } else { (pick - 1) as i32 };
+            }
+        });
+        if form.incarnon[slot] >= 0 {
+            if let Some(note) = list
+                .get(form.incarnon[slot] as usize)
+                .map(|p| txt(p, "note"))
+                .filter(|n| !n.is_empty())
+            {
+                ui.label(RichText::new(note).size(11.0).color(MUTED));
+            }
+        }
+    }
+}
+
+fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
     let mut form = app.riven.form.clone();
     let mut dirty = false;
     card(ui, |ui| {
@@ -29,17 +139,21 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                     .clicked()
                 {
                     form.weapon_slot = s;
-                    if let Some(w) = data.weapons_for(s).first() {
-                        form.weapon_name = w.name.clone();
-                        form.attack_index = w.main_index;
-                        form.arcane_name.clear();
-                        form.progenitor.clear();
-                        form.incarnon = [-1, -1, -1];
+                    if let Some(first) = cat.weapon_names(s.label()).into_iter().next() {
+                        form.weapon_name = first.clone();
+                        form.attack_index = cat
+                            .weapon(s.label(), &first)
+                            .map(|w| w.main_idx)
+                            .unwrap_or(0);
                     }
+                    form.arcane_name.clear();
+                    form.progenitor.clear();
+                    form.incarnon = [-1, -1, -1];
                     dirty = true;
                 }
             }
         });
+        let names = cat.weapon_names(form.weapon_slot.label());
         egui::ComboBox::from_id_salt("riven_weapon_combo")
             .width(280.0)
             .selected_text(form.weapon_name.clone())
@@ -47,13 +161,16 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                 egui::ScrollArea::vertical()
                     .max_height(240.0)
                     .show(ui, |ui| {
-                        for w in data.weapons_for(form.weapon_slot) {
+                        for name in &names {
                             if ui
-                                .selectable_label(form.weapon_name == w.name, &w.name)
+                                .selectable_label(form.weapon_name == *name, name)
                                 .clicked()
                             {
-                                form.weapon_name = w.name.clone();
-                                form.attack_index = w.main_index;
+                                form.weapon_name = name.clone();
+                                form.attack_index = cat
+                                    .weapon(form.weapon_slot.label(), name)
+                                    .map(|w| w.main_idx)
+                                    .unwrap_or(0);
                                 form.arcane_name.clear();
                                 form.progenitor.clear();
                                 form.incarnon = [-1, -1, -1];
@@ -62,9 +179,13 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                         }
                     });
             });
-        if let Some(w) = data.weapon(form.weapon_slot, &form.weapon_name).cloned() {
+        if let Some(w) = cat
+            .weapon(form.weapon_slot.label(), &form.weapon_name)
+        {
             ui.horizontal_wrapped(|ui| {
-                badge(ui, &w.class, CYAN);
+                if !w.cls.is_empty() {
+                    badge(ui, &w.cls, CYAN);
+                }
                 if w.incarnon {
                     badge(ui, "Incarnon", GOLD);
                 }
@@ -73,7 +194,19 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                 }
             });
             if w.entries.len() > 1 {
-                let names: Vec<String> = w.entries.iter().map(|e| e.attack_name.clone()).collect();
+                let names: Vec<String> = w
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| {
+                        let n = txt(e, "AttackName");
+                        if n.is_empty() {
+                            format!("Ataque {}", i + 1)
+                        } else {
+                            n.to_owned()
+                        }
+                    })
+                    .collect();
                 ui.horizontal(|ui| {
                     ui.label("Modo de ataque");
                     if combo_index(ui, "riven_attack_combo", &mut form.attack_index, &names) {
@@ -81,36 +214,8 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                     }
                 });
             }
-            if let Some(inc) = data.incarnon_for(&w.name) {
-                ui.separator();
-                ui.label(
-                    RichText::new("Incarnon Genesis · EVO2–EVO4")
-                        .strong()
-                        .color(GOLD),
-                );
-                let labels = ["EVO2", "EVO3", "EVO4"];
-                let lists = [&inc.evo2, &inc.evo3, &inc.evo4];
-                for (slot, (label, list)) in labels.iter().zip(lists.iter()).enumerate() {
-                    if list.is_empty() {
-                        continue;
-                    }
-                    let mut options = vec!["(ninguno)".to_owned()];
-                    options.extend(list.iter().map(|p| p.name.clone()));
-                    let mut pick = if form.incarnon[slot] < 0 {
-                        0
-                    } else {
-                        (form.incarnon[slot] as usize + 1).min(options.len() - 1)
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(*label).size(12.0).color(MUTED));
-                        if combo_index(ui, &format!("riven_inc_{slot}"), &mut pick, &options) {
-                            form.incarnon[slot] = if pick == 0 { -1 } else { (pick - 1) as i32 };
-                            dirty = true;
-                        }
-                    });
-                }
-            }
-            let arcanes = weapon_arcane_names(data, &w);
+            incarnon_panel(ui, cat, &mut form);
+            let arcanes = usable_arcane_names(cat, &w);
             let mut options = vec!["(ninguno)".to_owned()];
             options.extend(arcanes);
             let mut sel = if form.arcane_name.is_empty() {
@@ -129,35 +234,45 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                     dirty = true;
                 }
             });
+            if !form.arcane_name.is_empty() {
+                if let Some(note) = arcane_note(cat, &form.arcane_name) {
+                    if !note.is_empty() {
+                        ui.label(RichText::new(note).size(11.0).color(MUTED));
+                    }
+                }
+            }
+            if !form.progenitor.is_empty() || model::is_adversary_weapon(&w.name) {
+                ui.label(
+                    RichText::new(
+                        "El bono Progenitor se conserva en la configuración, pero el \
+                         comparador exacto lo limpia para ambas builds (igual que la web).",
+                    )
+                    .size(11.0)
+                    .color(MUTED),
+                );
+            }
         }
         ui.separator();
         ui.label(RichText::new("Objetivo").strong().color(TEXT));
-        let faction_options: Vec<String> = data.factions.iter().map(|f| f.name.clone()).collect();
+        let faction_options = faction_keys(cat);
         ui.horizontal(|ui| {
             ui.label("Facción");
             let mut faction = form.enemy.faction.clone();
             if combo(ui, "riven_enemy_faction", &mut faction, &faction_options) {
                 form.enemy.faction = faction;
                 form.enemy.preset = None;
-                if let Some(f) = data.factions.iter().find(|f| f.name == form.enemy.faction) {
-                    form.enemy.weak_mult = f.weak_mult;
-                    if !f.shield {
-                        form.enemy.shield = 0.0;
-                    }
-                    if !f.armor {
-                        form.enemy.armor = 0.0;
-                        form.enemy.armor_cap = 0.0;
-                    }
+                if !model::faction_supports_shield(cat, &form.enemy.faction) {
+                    form.enemy.shield = 0.0;
+                }
+                if !model::faction_supports_armor(cat, &form.enemy.faction) {
+                    form.enemy.armor = 0.0;
+                    form.enemy.armor_cap = 0.0;
                 }
                 dirty = true;
             }
         });
-        let faction_shield = data
-            .factions
-            .iter()
-            .find(|f| f.name == form.enemy.faction)
-            .map(|f| f.shield)
-            .unwrap_or(true);
+        let faction_shield = model::faction_supports_shield(cat, &form.enemy.faction);
+        let faction_armor = model::faction_supports_armor(cat, &form.enemy.faction);
         egui::Grid::new("riven_enemy_grid")
             .num_columns(4)
             .spacing(egui::vec2(10.0, 5.0))
@@ -182,7 +297,8 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                 ui.end_row();
                 ui.label("Armadura");
                 dirty |= ui
-                    .add(
+                    .add_enabled(
+                        faction_armor,
                         egui::DragValue::new(&mut form.enemy.armor)
                             .range(0.0..=1e6)
                             .speed(5.0),
@@ -209,26 +325,55 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                 .add(egui::Slider::new(&mut form.weak, 0.0..=100.0).suffix("%"))
                 .changed();
         });
-        let enemy = form.enemy_stats(data);
+        let enemy = form.preview_enemy(cat);
         ui.horizontal_wrapped(|ui| {
-            stat_line(ui, "Salud", &fmt_num(enemy.health, 0), GOLD);
+            stat_line(ui, "Salud", &fmt_num(num(&enemy, "health"), 0), GOLD);
             ui.separator();
-            stat_line(ui, "Armadura", &format!("{:.0}", enemy.armor), TEXT);
+            stat_line(ui, "Armadura", &format!("{:.0}", num(&enemy, "armor")), TEXT);
             ui.separator();
-            stat_line(ui, "Pool", &fmt_num(enemy.pool, 0), CYAN);
+            stat_line(ui, "Pool", &fmt_num(num(&enemy, "pool"), 0), CYAN);
         });
+        if let Some(note) = faction_stat_note(cat, &form.enemy.faction) {
+            if !note.is_empty() {
+                ui.label(RichText::new(note).size(11.0).color(MUTED));
+            }
+        }
     });
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.label(RichText::new("Riven A").size(15.0).strong().color(GOLD));
         ui.add_space(4.0);
-        dirty |= riven_form(ui, &mut form.a);
+        dirty |= ui
+            .push_id("riven_a_form", |ui| riven_form(ui, &mut form.a))
+            .inner;
+        let rv = riven_state_from_stats(&form.a);
+        ui.label(
+            RichText::new(if riven_has_stats(&rv) {
+                "Listo"
+            } else {
+                "Sin estadísticas (introduce al menos una distinta de cero)"
+            })
+            .size(11.0)
+            .color(if riven_has_stats(&rv) { GREEN } else { ACCENT }),
+        );
     });
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.label(RichText::new("Riven B").size(15.0).strong().color(CYAN));
         ui.add_space(4.0);
-        dirty |= riven_form(ui, &mut form.b);
+        dirty |= ui
+            .push_id("riven_b_form", |ui| riven_form(ui, &mut form.b))
+            .inner;
+        let rv = riven_state_from_stats(&form.b);
+        ui.label(
+            RichText::new(if riven_has_stats(&rv) {
+                "Listo"
+            } else {
+                "Sin estadísticas (introduce al menos una distinta de cero)"
+            })
+            .size(11.0)
+            .color(if riven_has_stats(&rv) { GREEN } else { ACCENT }),
+        );
     });
     ui.add_space(8.0);
     if ui
@@ -251,6 +396,9 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
             );
         });
     }
+    if let Some(err) = &app.riven.error {
+        ui.colored_label(ui.visuals().error_fg_color, err);
+    }
     app.riven.form = form;
     if dirty {
         app.riven.result = None;
@@ -258,30 +406,41 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
     }
 }
 
-fn riven_summary(r: &warframe_core::riven::RivenStats) -> String {
-    let mut parts = Vec::new();
-    let mut add = |v: f64, label: &str| {
-        if v != 0.0 {
-            parts.push(format!("{v:+.0}% {label}"));
-        }
-    };
-    add(r.dmg, "daño");
-    add(r.cc, "cc");
-    add(r.cd, "cd");
-    add(r.sc, "estado");
-    add(r.ms, "multishot");
-    add(r.fr, "cadencia");
-    add(r.rl, "recarga");
-    add(r.mag, "cargador");
-    add(r.status_duration, "duración");
-    add(r.impact, "impacto");
-    add(r.puncture, "perforación");
-    add(r.slash, "corte");
-    if r.elem_pct != 0.0 && !r.element.is_empty() {
-        parts.push(format!("{:+}% {}", r.elem_pct, r.element));
+fn signed_stat(raw: &str) -> String {
+    match raw.parse::<f64>() {
+        Ok(v) if v > 0.0 => format!("+{raw}"),
+        _ => raw.to_owned(),
     }
-    if r.faction_pct != 0.0 && !r.faction.is_empty() {
-        parts.push(format!("{:+}% vs {}", r.faction_pct, r.faction));
+}
+
+fn riven_summary_state(rv: &RivenState) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (key, label) in [
+        ("dmg", "daño"),
+        ("cc", "cc"),
+        ("cd", "cd"),
+        ("sc", "estado"),
+        ("ms", "multishot"),
+        ("fr", "cadencia"),
+        ("rl", "recarga"),
+        ("mag", "cargador"),
+        ("dur", "duración"),
+        ("impact", "impacto"),
+        ("puncture", "perforación"),
+        ("slash", "corte"),
+    ] {
+        let raw = rv.stat(key);
+        if !raw.is_empty() {
+            parts.push(format!("{}% {}", signed_stat(raw), label));
+        }
+    }
+    let elv = rv.stat("elv");
+    if !rv.el.is_empty() && !elv.is_empty() {
+        parts.push(format!("{}% {}", signed_stat(elv), rv.el));
+    }
+    let facv = rv.stat("facv");
+    if !rv.fac.is_empty() && !facv.is_empty() {
+        parts.push(format!("{}% vs {}", signed_stat(facv), rv.fac));
     }
     if parts.is_empty() {
         "Sin estadísticas".to_owned()
@@ -294,68 +453,234 @@ fn result_card(
     ui: &mut egui::Ui,
     title: &str,
     color: egui::Color32,
-    res: &OptimizeResult,
-    stats: &str,
+    data: &ComparedBuild,
+    horizon: f64,
+    pool: f64,
+    is_winner: bool,
 ) {
+    let w = &data.result.w;
+    let melee = w.slot == "Melee";
     egui::Frame::NONE
         .fill(CARD)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0, if is_winner { color } else { BORDER }))
         .corner_radius(6.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(17.0).strong().color(color));
-                let mc = res.monte_carlo.as_ref().and_then(|m| m.steady_ttk);
-                let ttk = mc.or(res.deterministic.steady_ttk).unwrap_or(f64::INFINITY);
-                badge(
-                    ui,
-                    &fmt_time(ttk),
-                    if ttk.is_finite() { GREEN } else { ACCENT },
-                );
+                if is_winner {
+                    badge(ui, "Ganador", color);
+                }
+                if let Some(dps) = data.summary.dps {
+                    badge(ui, &format!("{} DPS", fmt_num(dps, 0)), GREEN);
+                }
             });
-            ui.label(RichText::new(stats).size(11.5).color(MUTED));
+            ui.label(RichText::new(riven_summary_state(&data.rv)).size(11.5).color(MUTED));
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                stat_tile(ui, "DPS analítico", &fmt_num(res.analytic.dps, 0), CYAN);
                 stat_tile(
                     ui,
-                    "TTK determinista",
-                    &fmt_time(res.deterministic.steady_ttk.unwrap_or(f64::INFINITY)),
+                    "DPS efectivo (sim)",
+                    &data
+                        .summary
+                        .dps
+                        .map(|v| fmt_num(v, 0))
+                        .unwrap_or_else(|| "—".to_owned()),
+                    CYAN,
+                );
+                stat_tile(
+                    ui,
+                    "TTK estable (sim)",
+                    &data
+                        .summary
+                        .ttk
+                        .map(|v| fmt_ttk(v, false))
+                        .unwrap_or_else(|| "—".to_owned()),
+                    GOLD,
+                );
+                stat_tile(
+                    ui,
+                    "Muertes / min",
+                    &data
+                        .summary
+                        .kpm
+                        .map(|v| fmt_num(v, 2))
+                        .unwrap_or_else(|| "—".to_owned()),
+                    GREEN,
+                );
+                let marginal_text = match &data.marginal {
+                    Some(est) => match est.gain {
+                        Some(g) => format!("{}% ±{} pp", fmt_gain(g), fmt_ci(est.ci)),
+                        None => "—".to_owned(),
+                    },
+                    None => "—".to_owned(),
+                };
+                stat_tile(ui, "Riven en su build", &marginal_text, ACCENT);
+                stat_tile(
+                    ui,
+                    "TTK analítico",
+                    &fmt_ttk(data.result.built.ev.ttk, data.result.built.ev.capped),
                     TEXT,
                 );
-                if let Some(mc) = &res.monte_carlo {
-                    stat_tile(
-                        ui,
-                        "TTK Monte Carlo",
-                        &fmt_time(mc.steady_ttk.unwrap_or(f64::INFINITY)),
-                        GREEN,
-                    );
-                }
-                stat_tile(ui, "Cálculo", &format!("{:.0} ms", res.elapsed_ms), MUTED);
             });
-            ui.add_space(5.0);
-            ui.label(RichText::new("8 mods elegidos").strong().color(TEXT));
-            let names: Vec<&str> = res.mods.iter().map(|m| m.name.as_str()).collect();
-            ui.label(RichText::new(names.join(" · ")).size(12.0).color(TEXT));
-            ui.add_space(3.0);
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(format!(
-                    "ρ {:.2} · cc {} · cd x{:.2} · sc {} · daño directo {:.0} / DoT {:.0}",
-                    res.cfg.p,
-                    crate::widgets::fmt_pct(res.cfg.cc, 1),
-                    res.cfg.cm,
-                    crate::widgets::fmt_pct(res.cfg.sc, 1),
-                    res.analytic.direct,
-                    res.analytic.dot
+                    "{} de {} runs válidos · horizonte {:.0} s · 5 muertes de calentamiento · \
+                     DPS analítico efectivo {}",
+                    data.summary.valid,
+                    data.summary.runs,
+                    horizon,
+                    fmt_num(pool * data.result.built.ev.rate, 0)
                 ))
                 .size(11.5)
                 .color(MUTED),
             );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("{} mods elegidos alrededor del Riven", data.chosen.len()))
+                    .strong()
+                    .color(TEXT),
+            );
+            let kinbound = data
+                .chosen
+                .iter()
+                .filter(|m| txt(m, "set") == "Kinbound")
+                .count()
+                >= 2;
+            let sacrificial = data
+                .chosen
+                .iter()
+                .filter(|m| txt(m, "set") == "Sacrificial")
+                .count()
+                >= 2;
+            for (i, m) in data.chosen.iter().enumerate() {
+                let is_riven = m.get("isRiven") == Some(&Value::Bool(true));
+                let name = if is_riven {
+                    "Your Riven"
+                } else {
+                    let n = txt(m, "name");
+                    if n.is_empty() { "Mod" } else { n }
+                };
+                let fx = fx_text(m, melee, kinbound, sacrificial);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}.", i + 1))
+                            .size(11.0)
+                            .color(GOLD),
+                    );
+                    ui.label(
+                        RichText::new(name)
+                            .strong()
+                            .color(if is_riven { GOLD } else { TEXT }),
+                    )
+                    .on_hover_text(fx.clone());
+                    if !fx.is_empty() {
+                        ui.label(RichText::new(fx).size(11.0).color(MUTED));
+                    }
+                });
+            }
+            let elems: Vec<String> = data
+                .result
+                .built
+                .cfg
+                .elem_result
+                .iter()
+                .map(|e| {
+                    if e.parts.len() > 1 {
+                        format!("{} ({})", e.type_, e.parts.join(" + "))
+                    } else {
+                        e.type_.clone()
+                    }
+                })
+                .collect();
+            if !elems.is_empty() {
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(format!("Elementos: {}", elems.join(" · ")))
+                        .size(11.5)
+                        .color(MUTED),
+                );
+            }
         });
 }
 
+fn verdict_text(cr: &CompareResult) -> (String, String) {
+    let v = &cr.verdict;
+    match v.winner {
+        WinnerKind::A | WinnerKind::B => {
+            let is_a = v.winner == WinnerKind::A;
+            let label = if is_a { "Riven A" } else { "Riven B" };
+            let other = if is_a { "Riven B" } else { "Riven A" };
+            let title = format!("{label} gana");
+            let adv = v
+                .advantage
+                .as_ref()
+                .or_else(|| if is_a { cr.a_over_b.as_ref() } else { cr.b_over_a.as_ref() });
+            let body = match adv.and_then(|a| a.gain.map(|g| (g, a))) {
+                Some((gain, est)) => format!(
+                    "{label} es mejor: {}% DPS ±{} pp sobre {other} en la simulación emparejada \
+                     ({} runs emparejados, horizonte {:.0} s, 5 muertes de calentamiento; IC 95%).",
+                    fmt_gain(gain),
+                    fmt_ci(est.ci),
+                    est.runs,
+                    cr.horizon
+                ),
+                None => {
+                    let loser = if v
+                        .signed
+                        .as_ref()
+                        .is_some_and(|s| s.missing_variant > 0)
+                    {
+                        format!(
+                            "Riven {} nunca mató dentro del horizonte de {:.0} s",
+                            if is_a { "B" } else { "A" },
+                            cr.horizon
+                        )
+                    } else {
+                        format!("{other} no se pudo comparar en runs emparejados")
+                    };
+                    format!("{label} es mejor: {loser}.")
+                }
+            };
+            (title, body)
+        }
+        WinnerKind::Tie => {
+            let title = "Sin ganador claro".to_owned();
+            let body = match v.signed.as_ref().and_then(|s| s.gain.map(|g| (g, s))) {
+                Some((gain, signed)) => format!(
+                    "La diferencia emparejada es {}% ±{} pp y el IC 95% incluye 0. Los Rivens \
+                     están demasiado cerca para decidir con este objetivo.",
+                    fmt_gain(gain),
+                    fmt_ci(signed.ci)
+                ),
+                None => {
+                    "La diferencia emparejada no permite separar estos Rivens con este objetivo."
+                        .to_owned()
+                }
+            };
+            (title, body)
+        }
+        WinnerKind::None => (
+            "Sin ganador claro".to_owned(),
+            "Ninguna build produjo suficientes muertes emparejadas para comparar. Revisa el \
+             objetivo, el modo de ataque o los números de los Rivens."
+                .to_owned(),
+        ),
+    }
+}
+
 pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
-    let data = app.data.clone();
+    let Some(cat) = app.web else {
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                "El catálogo del motor exacto no está disponible.",
+            );
+        });
+        return;
+    };
     let loading = app.riven.loading;
     let elapsed = app.elapsed_secs(app.riven.started);
     egui::ScrollArea::vertical()
@@ -363,10 +688,17 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.heading(RichText::new("Comparador de Rivens").size(24.0).color(TEXT));
+                ui.heading(
+                    RichText::new("Comparador de Rivens")
+                        .size(24.0)
+                        .color(TEXT),
+                );
                 ui.label(
-                    RichText::new("Cada Riven se optimiza con sus mejores 7 mods y se compara contra el mismo objetivo")
-                        .color(MUTED),
+                    RichText::new(
+                        "Motor exacto: cada Riven se optimiza con sus mejores 7 mods y se compara \
+                         con semillas comunes",
+                    )
+                    .color(MUTED),
                 );
             });
             ui.add_space(6.0);
@@ -375,7 +707,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .id_salt("riven_config_scroll")
                     .auto_shrink([false, false])
                     .show(&mut cols[0], |ui| {
-                        config_panel(ui, &data, app);
+                        config_panel(ui, cat, app);
                     });
                 egui::ScrollArea::vertical()
                     .id_salt("riven_result_scroll")
@@ -385,72 +717,124 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                             card(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(RichText::new("Comparando Rivens…").size(15.0).color(GOLD));
-                                    ui.label(RichText::new(format!("{elapsed:.1} s")).color(MUTED));
+                                    ui.label(
+                                        RichText::new("Comparando Rivens…")
+                                            .size(15.0)
+                                            .color(GOLD),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("{elapsed:.1} s")).color(MUTED),
+                                    );
                                 });
                                 ui.add_space(4.0);
-                                ui.label(RichText::new("Se ejecutan dos optimizaciones de precisión y sus simulaciones Monte Carlo en hilos nativos.").size(12.0).color(MUTED));
+                                ui.label(RichText::new("Primero se optimiza la mejor build de 8 mods alrededor de cada Riven (haz analítico, cribado determinista y carrera Monte Carlo). Después se comparan ambas builds y sus variantes sin Riven con estudios emparejados Monte Carlo de semillas comunes (48 runs iniciales + tandas de 24 hasta 192 por par, IC 95%) en hilos nativos.").size(12.0).color(MUTED));
                             });
                         } else if let Some(err) = &app.riven.error {
                             card(ui, |ui| {
                                 ui.colored_label(ui.visuals().error_fg_color, err);
                             });
-                        } else if let Some((a, b)) = app.riven.result.clone() {
-                            let ttk_of = |r: &OptimizeResult| {
-                                r.monte_carlo
-                                    .as_ref()
-                                    .and_then(|m| m.steady_ttk)
-                                    .or(r.deterministic.steady_ttk)
-                                    .unwrap_or(f64::INFINITY)
-                            };
-                            let ta = ttk_of(&a);
-                            let tb = ttk_of(&b);
-                            let (winner, margin) = if ta.is_finite() && tb.is_finite() && ta != tb {
-                                let (w, fast, slow) = if ta < tb { ("A", ta, tb) } else { ("B", tb, ta) };
-                                (w, (slow / fast - 1.0) * 100.0)
-                            } else {
-                                ("—", 0.0)
-                            };
+                        } else if let Some(cr) = app.riven.result.clone() {
+                            let (title, body) = verdict_text(&cr);
+                            let ef = &app.riven.form.enemy;
+                            let flags = [
+                                if ef.eximus { "Eximus" } else { "" },
+                                if ef.steel_path { "Steel Path" } else { "" },
+                                if ef.shield_gate { "shield gate" } else { "" },
+                            ]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
                             card(ui, |ui| {
-                                let title = if winner == "—" {
-                                    "Empate o sin datos suficientes".to_owned()
-                                } else {
-                                    format!("Riven {winner} gana por {margin:.1}% menos TTK")
-                                };
+                                ui.label(
+                                    RichText::new("Veredicto")
+                                        .size(11.5)
+                                        .color(CYAN),
+                                );
                                 ui.label(RichText::new(title).size(20.0).strong().color(GOLD));
+                                ui.label(RichText::new(body).color(TEXT));
+                                ui.add_space(2.0);
                                 ui.label(
                                     RichText::new(format!(
-                                        "Mismo objetivo: {} · nivel {} · {} · semillas comunes · motor Rust nativo",
-                                        app.riven.form.enemy.faction, app.riven.form.enemy.level.round(), app.riven.form.enemy.name
+                                        "Objetivo: {} · {} · nivel {:.0}{} · horizonte {:.0} s · pool {} · motor exacto Rust nativo",
+                                        cr.enemy_name,
+                                        ef.faction,
+                                        ef.level,
+                                        if flags.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" · {flags}")
+                                        },
+                                        cr.horizon,
+                                        fmt_num(cr.pool, 0)
                                     ))
                                     .size(11.5)
                                     .color(MUTED),
                                 );
                                 ui.add_space(2.0);
-                                ui.label(RichText::new("El % es la mejora de velocidad de muerte (TTK menor) de la ganadora frente a la otra build; cada Riven se optimiza por separado a su alrededor.").size(11.5).color(MUTED));
+                                ui.label(RichText::new("El % es la mejora de DPS efectivo (velocidad de muerte) de la ganadora frente a la otra en la simulación emparejada; cada Riven se optimiza por separado a su alrededor y el veredicto solo declara ganador si el IC 95% de la diferencia excluye 0.").size(11.5).color(MUTED));
                             });
                             ui.add_space(6.0);
-                            result_card(ui, "Riven A", GOLD, &a, &riven_summary(&app.riven.form.a));
+                            let is_a_winner = cr.verdict.winner == WinnerKind::A;
+                            let is_b_winner = cr.verdict.winner == WinnerKind::B;
+                            result_card(
+                                ui,
+                                "Riven A",
+                                GOLD,
+                                &cr.a,
+                                cr.horizon,
+                                cr.pool,
+                                is_a_winner,
+                            );
                             ui.add_space(6.0);
-                            result_card(ui, "Riven B", CYAN, &b, &riven_summary(&app.riven.form.b));
+                            result_card(ui, "Riven B", CYAN, &cr.b, cr.horizon, cr.pool, is_b_winner);
                             ui.add_space(6.0);
                             card(ui, |ui| {
                                 ui.label(RichText::new("Nota metodológica").strong().color(TEXT));
+                                let arc_note = cr
+                                    .a
+                                    .result
+                                    .opts
+                                    .arcane
+                                    .as_ref()
+                                    .map(|a| txt(a, "name"))
+                                    .filter(|n| !n.is_empty());
+                                let arc_sentence = match arc_note {
+                                    Some(name) => format!(
+                                        " Ambas builds usan el arcano seleccionado {name} con sus condiciones activas."
+                                    ),
+                                    None => " No se seleccionó arcano.".to_owned(),
+                                };
                                 ui.label(
-                                    RichText::new(
-                                        "Cada Riven ocupa un slot fijo; el optimizador elige los otros 7 mods con haz analítico, pulido y carrera Monte Carlo. \
-                                         El TTK mostrado es el intervalo medio estable de la simulación estocástica (o determinista si no hubo muestras suficientes). \
-                                         Las diferencias pequeñas pueden estar dentro del ruido Monte Carlo.",
-                                    )
+                                    RichText::new(format!(
+                                        "Cada Riven ocupa un slot fijo; el optimizador exacto elige \
+                                         los otros 7 mods con haz analítico, pulido, cribado \
+                                         determinista y carrera Monte Carlo, y el estado base limpia \
+                                         Riven, mods forzados, auto arcano/elemento y exhaustivo \
+                                         igual que la web.{arc_sentence} El DPS efectivo es el pool \
+                                         total del enemigo dividido por el intervalo medio de muerte \
+                                         estable simulado. La ganancia del Riven en su build es su \
+                                         marginal emparejado frente a la misma build sin él; el \
+                                         veredicto compara las dos builds optimizadas con las mismas \
+                                         semillas, horizonte y calentamiento. Son estimaciones Monte \
+                                         Carlo emparejadas, no una garantía exacta: el ± es el IC 95% \
+                                         (hasta 192 runs por par). Los marginales no son aditivos \
+                                         entre slots."
+                                    ))
                                     .size(11.5)
                                     .color(MUTED),
                                 );
                             });
                         } else {
                             card(ui, |ui| {
-                                ui.label(RichText::new("Aún no hay comparación").size(15.0).strong().color(TEXT));
+                                ui.label(
+                                    RichText::new("Aún no hay comparación")
+                                        .size(15.0)
+                                        .strong()
+                                        .color(TEXT),
+                                );
                                 ui.add_space(4.0);
-                                ui.label(RichText::new("Elige el arma, ajusta el objetivo y escribe dos Rivens. Pulsa «Comparar Rivens» para optimizar ambas builds y ver cuál mata antes.").color(MUTED));
+                                ui.label(RichText::new("Elige el arma, ajusta el objetivo y escribe dos Rivens (al menos una estadística distinta de cero en cada uno). Pulsa «Comparar Rivens» para optimizar ambas builds y ver cuál mata antes.").color(MUTED));
                             });
                         }
                     });
