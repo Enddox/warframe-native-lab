@@ -5,19 +5,45 @@
 //! TypeScript reference, plus a small embedded-data catalog for configuring from weapon and
 //! mod names.
 
+pub mod buff_report;
 pub mod combat;
+pub mod compare;
 pub mod enemy;
 pub mod fight;
+pub mod marginal;
+pub mod model;
+pub mod precision;
 pub mod sim;
 
 pub use combat::{
+    BuffExt, DiscreteResult, FightSimResult, ReloadEvent, Rng, Trace, TraceDamage, TraceSummary,
     discrete_once, discrete_sustained, engage_discrete, engage_discrete_once, fight_sim,
-    run_fight_sim, BuffExt, DiscreteResult, FightSimResult, ReloadEvent, Rng, Trace, TraceDamage,
-    TraceSummary,
+    run_fight_sim,
 };
 pub use fight::{
     EngageResult, LayerParts, Layers, engage, engage_once, layer_rate_parts, layer_rates,
     state_at as fight_state_at,
+};
+pub use buff_report::{dynamic_buff_report, BuffObserved, BuffReportRow};
+pub use compare::{
+    compare_rivens, empty_compare_riven, riven_has_stats, verdict_of, CompareResult, CompareVerdict,
+    WinnerKind,
+};
+pub use marginal::{
+    marginal_tolerance, paired_gain, run_marginal_study, run_marginal_study_with, steady_summary,
+    MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
+    PairedGain, SteadySummary,
+};
+pub use model::{
+    analyze, apply_incarnon, cache_key, conflicts, context, current_arcane, current_enemy, elem_count,
+    finish, forced_mod_choices, forced_mod_options, fx_text, optimize,
+    optimize_default, riven_mod, run_exhaustive, run_exhaustive_with, set_summary, without,
+    BuildAnalysis, BuildContext, BuildOpts, BuildResult, BuildState, EnemyConfig, ExhaustiveInfo,
+    ExhaustiveProgress, RivenState, WebWeapon,
+};
+pub use precision::{
+    horizon_for_rate, horizon_for_rate_with, race_monte_carlo, McCandidate, McRaceOptions, McResult,
+    McStats,
 };
 pub use sim::{
     Config, EvalResult, PreparedBase, configure, evaluate, orderings, prepare, profile, rates_at,
@@ -42,6 +68,18 @@ const MELEE_JSON: &str = include_str!(concat!(
 const MODS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/data/mods.json"
+));
+const ARCANES_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/arcanes.json"
+));
+const ENEMIES_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/enemies.json"
+));
+const INCARNON_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/incarnon.json"
 ));
 
 fn parse_float_opt(s: &str) -> Option<f64> {
@@ -200,6 +238,9 @@ pub struct WebCatalog {
     pub secondary: Value,
     pub melee: Value,
     pub mods: Value,
+    pub arcanes: Value,
+    pub enemies: Value,
+    pub incarnon: Value,
 }
 
 impl WebCatalog {
@@ -212,7 +253,76 @@ impl WebCatalog {
             secondary: parse(SECONDARY_JSON, "secondary_weapons.json")?,
             melee: parse(MELEE_JSON, "melee_weapons.json")?,
             mods: parse(MODS_JSON, "mods.json")?,
+            arcanes: parse(ARCANES_JSON, "arcanes.json")?,
+            enemies: parse(ENEMIES_JSON, "enemies.json")?,
+            incarnon: parse(INCARNON_JSON, "incarnon.json")?,
         })
+    }
+
+    /// Raw weapon rows for a slot (`Primary`, `Secondary`, `Melee`).
+    pub fn weapon_rows(&self, slot: &str) -> Option<&Vec<Value>> {
+        self.dataset(slot)?.get("weapons")?.as_array()
+    }
+
+    /// All attack rows for the named weapon, preserving dataset order (web `Weapon.entries`).
+    pub fn weapon_entries(&self, slot: &str, name: &str) -> Option<Vec<Value>> {
+        let rows = self.weapon_rows(slot)?;
+        let out: Vec<Value> = rows
+            .iter()
+            .filter(|e| e.get("Name").and_then(Value::as_str) == Some(name))
+            .cloned()
+            .collect();
+        if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// Weapon names in dataset order for a slot (grouped by first appearance, as in `catalog.ts`).
+    pub fn weapon_names(&self, slot: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        if let Some(rows) = self.weapon_rows(slot) {
+            for e in rows {
+                if let Some(n) = e.get("Name").and_then(Value::as_str) {
+                    if !n.is_empty() && !out.iter().any(|x| x == n) {
+                        out.push(n.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Arcane definitions (`arcanes.json` -> `arcanes`).
+    pub fn arcane_list(&self) -> &[Value] {
+        self.arcanes
+            .get("arcanes")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Enemy factions object (`enemies.json` -> `factions`).
+    pub fn factions(&self) -> Option<&Value> {
+        self.enemies.get("factions")
+    }
+
+    /// Incarnon weapons map (`incarnon.json` -> `weapons`).
+    pub fn incarnon_weapons(&self) -> Option<&Value> {
+        self.incarnon.get("weapons")
+    }
+
+    /// Mod family array (`mods.json` -> `families[fam].mods`).
+    pub fn family_mods(&self, fam: &str) -> &[Value] {
+        self.mods
+            .get("families")
+            .and_then(|f| f.get(fam))
+            .and_then(|f| f.get("mods"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Mod sets object (`mods.json` -> `sets`).
+    pub fn sets(&self) -> Option<&Value> {
+        self.mods.get("sets")
     }
 
     fn dataset(&self, slot: &str) -> Option<&Value> {

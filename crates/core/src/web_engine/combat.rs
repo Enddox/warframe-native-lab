@@ -10,8 +10,8 @@
 #![allow(dead_code, unused_mut, unused_assignments)]
 
 use crate::web_engine::fight::{
-    shield_gate_multiplier, shield_recharge_delay, shield_recharge_integral,
-    shield_recharge_pct_per_sec, SHIELD_GATE_DURATION, SHIELD_GATE_LEAK,
+    SHIELD_GATE_DURATION, SHIELD_GATE_LEAK, shield_gate_multiplier, shield_recharge_delay,
+    shield_recharge_integral, shield_recharge_pct_per_sec,
 };
 use crate::web_engine::sim::{self, Config, RANDOM_STATUS, TYPES};
 use serde_json::Value;
@@ -405,20 +405,17 @@ fn prune(status: &mut StackTable, ty: &str, t: f64) {
     }
 }
 
-fn add_stack(
-    status: &mut StackTable,
-    ty: &str,
-    amt: f64,
-    t: f64,
-    dur: f64,
-    cap: f64,
-) -> f64 {
+fn add_stack(status: &mut StackTable, ty: &str, amt: f64, t: f64, dur: f64, cap: f64) -> f64 {
     if !(amt > EPS) {
         return 0.0;
     }
     prune(status, ty, t);
     let a = status.entry(ty.to_string()).or_default();
-    let add = if cap < f64::INFINITY { amt.min(cap) } else { amt };
+    let add = if cap < f64::INFINITY {
+        amt.min(cap)
+    } else {
+        amt
+    };
     if cap < f64::INFINITY {
         let mut total = 0.0;
         for e in a.iter() {
@@ -1050,11 +1047,7 @@ impl<'a> Session<'a> {
     }
 
     fn cold_cap(&self) -> f64 {
-        if self.o > 0.0 {
-            4.0
-        } else {
-            10.0
-        }
+        if self.o > 0.0 { 4.0 } else { 10.0 }
     }
 
     fn is_frozen(&self, t: f64) -> bool {
@@ -1160,10 +1153,8 @@ impl<'a> Session<'a> {
         if let Some(u) = self.cold_freeze_until {
             if t >= u - EPS {
                 let exp = t + sim::dur_of(self.cfg, "Cold");
-                self.status.insert(
-                    "Cold".to_string(),
-                    vec![StackEntry { amt: 3.0, exp }],
-                );
+                self.status
+                    .insert("Cold".to_string(), vec![StackEntry { amt: 3.0, exp }]);
                 self.cold_freeze_until = None;
             }
         }
@@ -1377,9 +1368,8 @@ impl<'a> Session<'a> {
         if cfg.arc_doughty != 0.0 && d.doughty_rank != 0.0 {
             cm = d.cm_static - cfg.arc_doughty
                 + 50.0_f64.min(
-                    sim::js_round(
-                        (d.puncture_share) * (sc * 100.0) * 0.1 * d.doughty_rank * 10.0,
-                    ) / 10.0,
+                    sim::js_round((d.puncture_share) * (sc * 100.0) * 0.1 * d.doughty_rank * 10.0)
+                        / 10.0,
                 );
             if let Some(b) = self.kill_buffs.get("galvCd") {
                 cm += b.n * d.cm_per_galv;
@@ -1580,13 +1570,7 @@ impl<'a> Session<'a> {
         shot_out * fm
     }
 
-    fn direct_packet(
-        &self,
-        p: &PlayerStats,
-        t: f64,
-        st: &TargetState,
-        opts: DirectOpts,
-    ) -> Packet {
+    fn direct_packet(&self, p: &PlayerStats, t: f64, st: &TargetState, opts: DirectOpts) -> Packet {
         let cfg = self.cfg;
         let mut pkt = Packet::default();
         let shot_out = match opts.shot_out {
@@ -1596,8 +1580,7 @@ impl<'a> Session<'a> {
         let out_mult = self.output_mult(t, p, shot_out);
         let weight = opts.weight.unwrap_or(1.0);
         let f = if cfg.sum_a > 0.0 {
-            ((cfg.sum_a + cfg.b0 * (p.gs * st.u + p.additive)) / cfg.sum_a)
-                * (1.0 + p.mult_shiver)
+            ((cfg.sum_a + cfg.b0 * (p.gs * st.u + p.additive)) / cfg.sum_a) * (1.0 + p.mult_shiver)
         } else {
             1.0
         };
@@ -1765,8 +1748,7 @@ impl<'a> Session<'a> {
         let cfg = self.cfg;
         let sdmg = 1.0 + cfg.sdmg;
         let elec = 1.0 + cfg.raw_el_bonus[sim::ti("Electricity")];
-        let per_tick =
-            0.005 * pool * stacks * elec * sdmg * sdmg * cfg.fm * cfg.fm;
+        let per_tick = 0.005 * pool * stacks * elec * sdmg * sdmg * cfg.fm * cfg.fm;
         let n_ticks = sim::ticks_of(cfg, "Electricity");
         if n_ticks <= 0.0 {
             return;
@@ -1872,7 +1854,14 @@ impl<'a> Session<'a> {
     }
 
     /* ---------- statuses / procs ---------- */
-    fn add_heat_proc(&mut self, amt: f64, t: f64, crit_mult: f64, p: &PlayerStats, proc_scale: f64) {
+    fn add_heat_proc(
+        &mut self,
+        amt: f64,
+        t: f64,
+        crit_mult: f64,
+        p: &PlayerStats,
+        proc_scale: f64,
+    ) {
         if !(amt > EPS) {
             return;
         }
@@ -1953,7 +1942,8 @@ impl<'a> Session<'a> {
         if let Some(hh) = self.heat {
             if hh.next_tick <= hh.expiry + EPS {
                 let generation = self.generation;
-                let ev = self.make_event(hh.next_tick, EventKind::Heat, None, 0.0, generation, None);
+                let ev =
+                    self.make_event(hh.next_tick, EventKind::Heat, None, 0.0, generation, None);
                 self.heap.push(ev);
             }
         }
@@ -2032,7 +2022,14 @@ impl<'a> Session<'a> {
         }
     }
 
-    fn add_blast_proc(&mut self, amt: f64, t: f64, crit_mult: f64, p: &PlayerStats, proc_scale: f64) {
+    fn add_blast_proc(
+        &mut self,
+        amt: f64,
+        t: f64,
+        crit_mult: f64,
+        p: &PlayerStats,
+        proc_scale: f64,
+    ) {
         if !(amt > EPS) {
             return;
         }
@@ -2081,14 +2078,7 @@ impl<'a> Session<'a> {
         }
         let dur = sim::dur_of(cfg, "Blast");
         let generation = self.generation;
-        let ev = self.make_event(
-            t + dur,
-            EventKind::Blast,
-            None,
-            raw,
-            generation,
-            None,
-        );
+        let ev = self.make_event(t + dur, EventKind::Blast, None, raw, generation, None);
         self.blasts.push(BlastEntry {
             raw,
             amt,
@@ -2108,10 +2098,7 @@ impl<'a> Session<'a> {
         let cap = self.cold_cap();
         let dur = sim::dur_of(self.cfg, "Cold");
         add_stack(&mut self.status, "Cold", amt, t, dur, cap);
-        if cap >= 10.0
-            && !self.is_frozen(t)
-            && self.active_status("Cold", t) >= 10.0 - EPS
-        {
+        if cap >= 10.0 && !self.is_frozen(t) && self.active_status("Cold", t) >= 10.0 - EPS {
             self.status.insert("Cold".to_string(), Vec::new());
             let dm = if self.cfg.dur_mult != 0.0 {
                 self.cfg.dur_mult
@@ -2152,11 +2139,7 @@ impl<'a> Session<'a> {
             self.schedule_dot_instance(ty, amt, t, crit_mult, p, proc_scale);
         } else {
             let cap = if ty == "Puncture" {
-                if cfg.p_max != 0.0 {
-                    cfg.p_max
-                } else {
-                    5.0
-                }
+                if cfg.p_max != 0.0 { cfg.p_max } else { 5.0 }
             } else {
                 types_cap(ty)
             };
@@ -2241,10 +2224,7 @@ impl<'a> Session<'a> {
                     self.active_status("Cold", t)
                 }
             } else if k == "Blast" {
-                self.blasts
-                    .iter()
-                    .filter(|b| b.ev.active.get())
-                    .count() as f64
+                self.blasts.iter().filter(|b| b.ev.active.get()).count() as f64
             } else {
                 self.active_status(k, t)
             };
@@ -2281,8 +2261,16 @@ impl<'a> Session<'a> {
                 shared_val("voltage"),
                 shared_val("crux"),
                 plated,
-                if self.chip_heads_until > t + EPS { 1.0 } else { 0.0 },
-                if self.chip_tails_until > t + EPS { 1.0 } else { 0.0 },
+                if self.chip_heads_until > t + EPS {
+                    1.0
+                } else {
+                    0.0
+                },
+                if self.chip_tails_until > t + EPS {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
         }
     }
@@ -2334,11 +2322,7 @@ impl<'a> Session<'a> {
         }
         if ev.kind == EventKind::Blast {
             ev.active.set(false);
-            if let Some(idx) = self
-                .blasts
-                .iter()
-                .position(|b| b.ev.id == ev.id)
-            {
+            if let Some(idx) = self.blasts.iter().position(|b| b.ev.id == ev.id) {
                 self.blasts.remove(idx);
             }
             let p = self.player_stats(t);
@@ -2380,16 +2364,7 @@ impl<'a> Session<'a> {
                 })
             });
             let out = self.output_mult(t, &p, 1.0);
-            self.add_raw_to(
-                &mut pkt,
-                ev.raw,
-                ty2,
-                ty == "Slash",
-                d.armor,
-                &st,
-                t,
-                out,
-            );
+            self.add_raw_to(&mut pkt, ev.raw, ty2, ty == "Slash", d.armor, &st, t, out);
             pkt
         };
         ev.active.set(false);
@@ -2501,7 +2476,12 @@ impl<'a> Session<'a> {
     fn roll_crit_tier(&mut self, cc_raw: f64, _t: f64, no_vig: bool) -> f64 {
         let cfg = self.cfg;
         let c = cc_raw.max(0.0);
-        let mut tier = c.floor() + if self.rand_next() < c - c.floor() { 1.0 } else { 0.0 };
+        let mut tier = c.floor()
+            + if self.rand_next() < c - c.floor() {
+                1.0
+            } else {
+                0.0
+            };
         if tier > 0.0 && !no_vig && cfg.vig_p != 0.0 && self.rand_next() < cfg.vig_p {
             tier += 1.0;
         }
@@ -2567,7 +2547,10 @@ impl<'a> Session<'a> {
                 proc_dead = true;
             }
             if let Some(cv) = &cfg.conv {
-                if ty == cv.from && self.rand_next() < cfg.conv_chance && !forced_types.contains(&cv.to) {
+                if ty == cv.from
+                    && self.rand_next() < cfg.conv_chance
+                    && !forced_types.contains(&cv.to)
+                {
                     forced_types.push(cv.to.clone());
                 }
             }
@@ -2748,8 +2731,7 @@ impl<'a> Session<'a> {
                 }
                 let p_crit = (1.0 - wr)
                     * sim::hit_crit_prob(st0.cc_body_raw, cfg.arc_crit.as_ref())
-                    + wr
-                        * sim::hit_crit_prob(st0.cc_wp_raw, cfg.arc_crit.as_ref());
+                    + wr * sim::hit_crit_prob(st0.cc_wp_raw, cfg.arc_crit.as_ref());
                 let crit_e = st0.crit_e;
                 let m_cond = if p_crit > EPS {
                     1.0 + (crit_e - 1.0) / p_crit
@@ -2771,8 +2753,7 @@ impl<'a> Session<'a> {
                             let nf = mu.floor();
                             let fr = mu - nf;
                             let p_conv = 1.0
-                                - (1.0 - cfg.conv_chance).powf(nf)
-                                    * (1.0 - fr * cfg.conv_chance);
+                                - (1.0 - cfg.conv_chance).powf(nf) * (1.0 - fr * cfg.conv_chance);
                             if p_conv > EPS {
                                 conv_to = Some(cv.to.clone());
                                 conv_b = p_conv;
@@ -2807,8 +2788,7 @@ impl<'a> Session<'a> {
                 }
                 if let Some(ar) = &cfg.arc_random {
                     if ar.chance > 0.0 {
-                        let each = weight * ar.chance * ar.statuses
-                            / RANDOM_STATUS_LEN as f64;
+                        let each = weight * ar.chance * ar.statuses / RANDOM_STATUS_LEN as f64;
                         for k in RANDOM_STATUS {
                             add_p(&mut procs, &mut proc_crit_sum, k, each, crit_e);
                         }
@@ -2925,8 +2905,7 @@ impl<'a> Session<'a> {
                     }
                     let ty = types[k2];
                     enc_shot_procs += 1.0;
-                    if self.apply_proc(ty, 1.0, t, crit_for_dot, &pr, ProcMeta::default())
-                    {
+                    if self.apply_proc(ty, 1.0, t, crit_for_dot, &pr, ProcMeta::default()) {
                         proc_dead = true;
                     }
                     if let Some(cv) = &cfg.conv {
@@ -2950,14 +2929,7 @@ impl<'a> Session<'a> {
                     let keys = forced_types.clone();
                     for ft in keys {
                         enc_shot_procs += 1.0;
-                        if self.apply_proc(
-                            &ft,
-                            1.0,
-                            t,
-                            crit_for_dot,
-                            &pr,
-                            ProcMeta::default(),
-                        ) {
+                        if self.apply_proc(&ft, 1.0, t, crit_for_dot, &pr, ProcMeta::default()) {
                             proc_dead = true;
                             break;
                         }
@@ -2968,8 +2940,8 @@ impl<'a> Session<'a> {
                         if ar.chance > 0.0 && self.rand_next() < ar.chance {
                             let mut ri = 0.0;
                             while ri < ar.statuses {
-                                let idx = (self.rand_next() * RANDOM_STATUS_LEN as f64)
-                                    .floor() as usize;
+                                let idx =
+                                    (self.rand_next() * RANDOM_STATUS_LEN as f64).floor() as usize;
                                 let rty = RANDOM_STATUS[idx.min(RANDOM_STATUS_LEN - 1)];
                                 enc_shot_procs += 1.0;
                                 if self.apply_proc(
@@ -3038,11 +3010,7 @@ impl<'a> Session<'a> {
                 };
                 let p_h = trig(wr);
                 let p_t = trig(1.0 - wr);
-                self.chip_history.push(ChipShot {
-                    t,
-                    p_h,
-                    p_t,
-                });
+                self.chip_history.push(ChipShot { t, p_h, p_t });
                 if self.chip_history.len() > 64 {
                     self.chip_history.remove(0);
                 }
@@ -3054,13 +3022,11 @@ impl<'a> Session<'a> {
                 if self.expected {
                     let p_shot0 = self.player_stats(t);
                     let p_eff0 = if cfg.tau_active {
-                        p_shot0.p
-                            * (1.0 + 0.1 * self.active_status("Tau", t).min(10.0))
+                        p_shot0.p * (1.0 + 0.1 * self.active_status("Tau", t).min(10.0))
                     } else {
                         p_shot0.p
                     };
-                    let chance =
-                        sim::encumber_per_shot(p_eff0, p_shot0.multishot, enc.chance);
+                    let chance = sim::encumber_per_shot(p_eff0, p_shot0.multishot, enc.chance);
                     if chance > 0.0 {
                         let each = chance / RANDOM_STATUS_LEN as f64;
                         for k in RANDOM_STATUS {
@@ -3083,18 +3049,10 @@ impl<'a> Session<'a> {
                 } else if enc_shot_procs > 0.0 {
                     let chance = 1.0 - (1.0 - enc.chance).powf(enc_shot_procs);
                     if self.rand_next() < chance {
-                        let idx = (self.rand_next() * RANDOM_STATUS_LEN as f64).floor()
-                            as usize;
+                        let idx = (self.rand_next() * RANDOM_STATUS_LEN as f64).floor() as usize;
                         let rty = RANDOM_STATUS[idx.min(RANDOM_STATUS_LEN - 1)];
                         let px = self.player_stats(t);
-                        if self.apply_proc(
-                            rty,
-                            1.0,
-                            t,
-                            shot_crit_first,
-                            &px,
-                            ProcMeta::default(),
-                        ) {
+                        if self.apply_proc(rty, 1.0, t, shot_crit_first, &px, ProcMeta::default()) {
                             if !self.respawn {
                                 return self.finish_shot(t, true);
                             }
@@ -3238,8 +3196,7 @@ impl<'a> Session<'a> {
                 if !proc_dead {
                     let p_crit = (1.0 - wr)
                         * sim::hit_crit_prob(st0.cc_body_raw, cfg.arc_crit.as_ref())
-                        + wr
-                            * sim::hit_crit_prob(st0.cc_wp_raw, cfg.arc_crit.as_ref());
+                        + wr * sim::hit_crit_prob(st0.cc_wp_raw, cfg.arc_crit.as_ref());
                     let crit_e = st0.crit_e;
                     let m_cond = if p_crit > EPS {
                         1.0 + (crit_e - 1.0) / p_crit
@@ -3255,10 +3212,7 @@ impl<'a> Session<'a> {
                     let mut conv_to: Option<String> = None;
                     let mut conv_b = 0.0;
                     if let Some(cv) = &cfg.conv {
-                        if !cv.from.is_empty()
-                            && !cv.to.is_empty()
-                            && cfg.conv_chance > 0.0
-                        {
+                        if !cv.from.is_empty() && !cv.to.is_empty() && cfg.conv_chance > 0.0 {
                             let mu_conv = p_multi * p_eff * cfg.w[sim::ti(&cv.from)];
                             if mu_conv > 0.0 {
                                 let nf = mu_conv.floor();
@@ -3322,11 +3276,7 @@ impl<'a> Session<'a> {
                 if !proc_dead {
                     if let Some(enc) = &cfg.arc_encumber {
                         if enc.chance > 0.0 {
-                            let chance = sim::encumber_per_shot(
-                                p_multi * p_eff,
-                                1.0,
-                                enc.chance,
-                            );
+                            let chance = sim::encumber_per_shot(p_multi * p_eff, 1.0, enc.chance);
                             if chance > 0.0 {
                                 let each = chance / RANDOM_STATUS_LEN as f64;
                                 for k in RANDOM_STATUS {
@@ -3420,8 +3370,12 @@ impl<'a> Session<'a> {
                 };
                 let n_proc_chance = k_mul * p_eff;
                 let base = (n_proc_chance + EPS).floor();
-                let n_proc =
-                    base + if self.rand_next() < n_proc_chance - base { 1.0 } else { 0.0 };
+                let n_proc = base
+                    + if self.rand_next() < n_proc_chance - base {
+                        1.0
+                    } else {
+                        0.0
+                    };
                 let types: Vec<&str> = TYPES
                     .iter()
                     .copied()
@@ -3501,8 +3455,8 @@ impl<'a> Session<'a> {
                     if ar.chance > 0.0 && self.rand_next() < ar.chance {
                         let mut ri = 0.0;
                         while ri < ar.statuses {
-                            let idx = (self.rand_next() * RANDOM_STATUS_LEN as f64).floor()
-                                as usize;
+                            let idx =
+                                (self.rand_next() * RANDOM_STATUS_LEN as f64).floor() as usize;
                             let rty = RANDOM_STATUS[idx.min(RANDOM_STATUS_LEN - 1)];
                             enc_shot_procs += 1.0;
                             if self.apply_proc(
@@ -3531,8 +3485,8 @@ impl<'a> Session<'a> {
                     if enc.chance > 0.0 && enc_shot_procs > 0.0 {
                         let chance = 1.0 - (1.0 - enc.chance).powf(enc_shot_procs);
                         if self.rand_next() < chance {
-                            let idx = (self.rand_next() * RANDOM_STATUS_LEN as f64).floor()
-                                as usize;
+                            let idx =
+                                (self.rand_next() * RANDOM_STATUS_LEN as f64).floor() as usize;
                             let rty = RANDOM_STATUS[idx.min(RANDOM_STATUS_LEN - 1)];
                             let px = self.player_stats(t);
                             if self.apply_proc(
@@ -3654,11 +3608,7 @@ impl<'a> Session<'a> {
             if self.events.kills.len() as f64 >= self.max_kills {
                 break;
             }
-            let ev_t = self
-                .heap
-                .peek()
-                .map(|e| e.t)
-                .unwrap_or(f64::INFINITY);
+            let ev_t = self.heap.peek().map(|e| e.t).unwrap_or(f64::INFINITY);
             let shot_t = self.next_shot;
             let t = ev_t.min(shot_t).min(t_max + EPS);
             if t > t_max - EPS {
@@ -3679,7 +3629,8 @@ impl<'a> Session<'a> {
                     let nx = ev.t + dt;
                     if nx < t_max - EPS {
                         let generation = -1;
-                        let nev = self.make_event(nx, EventKind::Sample, None, 0.0, generation, None);
+                        let nev =
+                            self.make_event(nx, EventKind::Sample, None, 0.0, generation, None);
                         self.heap.push(nev);
                     }
                     continue;
@@ -3768,11 +3719,7 @@ impl<'a> Session<'a> {
 
 fn env_num_or(env: &Value, key: &str, default: f64) -> f64 {
     let v = sim::get_num(env, key);
-    if v != 0.0 && !v.is_nan() {
-        v
-    } else {
-        default
-    }
+    if v != 0.0 && !v.is_nan() { v } else { default }
 }
 
 fn enemy_max_values(enemy: &Value) -> (f64, f64, f64) {
@@ -3787,7 +3734,11 @@ pub fn discrete_once(cfg: &Config, enemy: &Value, env: &Value) -> DiscreteResult
     let t_max = env_num_or(env, "maxT", 600.0);
     let (o, sh, h) = enemy_max_values(enemy);
     let total = o + sh + h;
-    if !(cfg.h > 0.0) || !(cfg.r > 0.0) || !(cfg.rate > 0.0) || !(cfg.p_pellets > 0.0) || total <= 0.0
+    if !(cfg.h > 0.0)
+        || !(cfg.r > 0.0)
+        || !(cfg.rate > 0.0)
+        || !(cfg.p_pellets > 0.0)
+        || total <= 0.0
     {
         return DiscreteResult {
             ttk: f64::INFINITY,
@@ -3837,7 +3788,11 @@ pub fn discrete_sustained(cfg: &Config, enemy: &Value, env: &Value) -> DiscreteR
     let max_kills = env_num_or(env, "maxKills", 40.0);
     let (o, sh, h) = enemy_max_values(enemy);
     let total = o + sh + h;
-    if !(cfg.h > 0.0) || !(cfg.r > 0.0) || !(cfg.rate > 0.0) || !(cfg.p_pellets > 0.0) || total <= 0.0
+    if !(cfg.h > 0.0)
+        || !(cfg.r > 0.0)
+        || !(cfg.rate > 0.0)
+        || !(cfg.p_pellets > 0.0)
+        || total <= 0.0
     {
         return DiscreteResult {
             ttk: f64::INFINITY,

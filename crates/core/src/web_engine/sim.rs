@@ -2172,9 +2172,7 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         reload_denom_base: 1.0 + b.rl,
         reload_base: base.reload0.unwrap_or(0.0),
         ammo_base,
-        mag_capacity: base
-            .mag0
-            .map(|m0| js_round(m0 * (1.0 + b.mag)).max(1.0)),
+        mag_capacity: base.mag0.map(|m0| js_round(m0 * (1.0 + b.mag)).max(1.0)),
         ammo_eff_static: static_ammo_eff,
         dmg_b: b.dmg,
         no_mag_bonus: base.no_mag_bonus,
