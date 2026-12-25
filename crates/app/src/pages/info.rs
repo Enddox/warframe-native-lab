@@ -21,11 +21,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Qué incluye").size(17.0).strong().color(GOLD));
                 ui.add_space(4.0);
                 for line in [
-                    "Catálogo completo de 623 armas (202 primarias, 157 secundarias, 264 melee) con estadísticas y modos de ataque.",
+                    "Catálogo exacto de 623 armas (202 primarias, 157 secundarias, 264 melee) con tabla de todas las columnas, estadísticas avanzadas, ordenación, filtros, rankings y detalle completo por modo de ataque.",
                     "409 mods primarios/secundarios/melee, con filtros de clase, arma, trigger, exclusiones, condicionales y mods forzados.",
                     "51 arcanos de arma; se modelan los mismos que la webapp y los no modelados se muestran con su motivo en la Biblioteca.",
                     "Optimizador de precisión exacto: haz sobre el modelo analítico, cribado determinista de eventos, pulido por intercambios y carrera Monte Carlo adaptativa con fightSim; búsqueda exhaustiva por combinaciones con presupuesto Fast/Deep/Maximum/Complete.",
-                    "Build y Comparador de Rivens usan el motor exacto en hilos nativos: DPS analítico/directo/DoT, TTK determinista, TTK Monte Carlo, reparto de daño, estados/procs, stock vs. built, marginales emparejados con IC 95% y veredicto.",
+                    "Build y Comparador de Rivens usan el motor exacto en hilos nativos: DPS analítico/directo/DoT, TTK determinista, TTK Monte Carlo, reparto de daño, estados/procs, stock vs. construida, marginales emparejados % DPS ± IC 95 % por slot, arcano y Progenitor, y veredicto de Rivens con IC 95 %.",
+                    "Ranura de arcano con controles condicionales completos, Auto arcanos, Auto Progenitor, Exilus, mods no poseídos y simulación de pelea con stacks dinámicos observados, reparto de daño y gráfica DPS/s de la run #1.",
                     "Selector de enemigo, facción, nivel, Eximus, Steel Path, weak point hits, shield gate/recarga opcional y tope de armadura; stats restringidas por facción como en la web.",
                     "Incarnon Genesis para Strun, Mk1-Strun, Strun Wraith y Strun Prime (EVO2–EVO4).",
                     "Cálculo en hilos nativos: la interfaz nunca se bloquea durante optimizaciones o comparaciones; la búsqueda exhaustiva y la comparación de Rivens informan del progreso o del tiempo transcurrido.",

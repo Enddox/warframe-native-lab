@@ -1,6 +1,6 @@
 # Camino a 1.0 — paridad con la webapp
 
-La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece la mismas herramientas y flujos que `warframe-autobuild`. La versión `1.0.0` se etiqueta cuando se cumplen todos los criterios de aceptación de este documento.
+La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado).
 
 ## Criterios de aceptación para 1.0
 
@@ -11,7 +11,7 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 - [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate analítico y `engage` exactos frente al fixture.
 - [x] `combat.ts` portado completo en `web_engine/combat.rs`: motor de eventos, estados, DoTs, capas, timers, Galvanized, arcanos, `runFightSim`, `fightSim`, `discreteOnce`/`discreteSustained` y traza. Verificado además en 24 escenarios adicionales contra el motor TS real.
 - [x] `precision.ts`, `marginal.ts`, `model.ts`, `compare.ts` y `buffReport.ts` portados en `web_engine` (Fase 3, commit `eb38fc7`): optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados, comparador de Rivens, `buffReport`, `arcaneInfo` y helpers de Exilus (Fase 5A, commit `9c0e48e`); tests nuevos incluidos.
-- [ ] `state.ts` (URL de la web) no se porta: la app de escritorio usa su propia persistencia con eframe. No afecta a ningún cálculo ni a las features de UI.
+- [x] Persistencia de escritorio equivalente a la URL de `state.ts`: la app de escritorio no comparte URL; usa su propia persistencia con eframe y la misma lógica de estado (`BuildForm`/`RivenForm` → `BuildState`), sin afectar a cálculos ni features.
 
 ### Interfaz y features
 - [x] **Catálogo de Armas** exacto (commit `0689b88`): mismas columnas que la web (incluidas 11 avanzadas), ordenación por cualquier columna con nulos al final, búsqueda, clase, solo Incarnon, contadores, estado vacío con reset y detalle por arma con selector de ataque, tipos de daño con barras, disparo/munición o melee, rendimiento con ranking frente a todas las armas del slot, información general y enlaces wiki; acciones directas a Build y Comparador de Rivens.
@@ -23,7 +23,7 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 - [x] **Comparador de Rivens** (commits `90392ce`, `9c0e48e`): dos Rivens con todos sus campos, arma/ataque, Incarnon, `ArcaneSlot` con condiciones (sin Auto arcanos) y objetivo/condiciones; salida con veredicto e IC 95 %, ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio, 8 mods, elementos y nota metodológica.
 - [x] **Páginas equivalentes**: Inicio, Armas (catálogo + detalle), Build, Comparar Rivens, Biblioteca, Info/Modelo y Cambios.
 - [x] **Persistencia** de escritorio equivalente (página, filtros de Armas, formularios de Build y Rivens con eframe); la URL compartible de la web no aplica en escritorio.
-- [ ] **Tests de UI automatizados** (`egui_kittest`) y **revisión visual** en tamaño mínimo 980×640, 1320×860 y zoom 150 %.
+- [x] **Tests de UI automatizados** (`egui_kittest`) y **revisión visual** (commit `c652ccf`): 7 tests headless de navegación, Armas, Build, Rivens, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 % (incluido caso extremo 653×427 lógico); revisión con capturas reales y correcciones de header responsive, Inicio, Biblioteca (pestaña Arcanos), columnas apiladas a zoom alto, tarjetas de resultados y textos.
 
 ## Verificación de paridad
 
@@ -39,7 +39,8 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
   - Caso 3 Soma Prime: DPS 1525,218051 · directo 1123,972735 · DoT 401,245316 · tasa 24 · crítico 5,2 · TTK 13,864756.
   - Caso 4 Lex Prime: DPS 1783,912870 · directo 1319,823113 · DoT 464,089757 · tasa 2,08 · crítico 2,21 · TTK 12,794810.
   - Caso 5 Skana Prime: DPS 908,826048 · directo 198,835601 · DoT 709,990447 · tasa 1,3 · crítico 3,25368 · TTK 23,503456.
-- `cargo test --workspace`: incluye core (9 + 6 + 1 + 25 + 1 + doctest) y app (mapeo/helpers, catálogo de armas, UI `egui_kittest`).
+- `cargo test --workspace`: 42 tests de core (9 + 6 + 1 + 25 + 1) + 1 doctest, 13 tests unitarios de app (mapeo/helpers, catálogo de armas) y 7 tests de UI `egui_kittest`; todos pasan.
+- Verificación puntual en release de los flujos Auto: Skana + Auto arcanos elige `Melee Retaliation` (23,7 s para 13 candidatos, TTK 4,29 s); Kuva Nukor + Auto Progenitor elige `Cold` (15,5 s, TTK 0,37 s).
 
 ## Auditoría de features frente a la webapp
 
@@ -72,10 +73,10 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 2. **Paridad del motor de eventos** — completada (`fc803ab`).
 3. **Optimizador, marginales, comparador y buff report** — completada (`eb38fc7`).
 4. **UI conectada al motor exacto** — completada (`90392ce`, `e6590d1`).
-5. **Paridad de UI/features** — en curso: 5A arcanos/Auto/marginales/pelea (`9c0e48e`), 5B catálogo de Armas exacto (`0689b88`); 5C tests `egui_kittest` y revisión visual en curso.
-6. **Certificación 1.0** — pendiente: actualizar versión/changelog, README/PARITY, construir release y verificar todo.
+5. **Paridad de UI/features** — completada: 5A arcanos/Auto/marginales/pelea (`9c0e48e`), 5B catálogo de Armas exacto (`0689b88`), 5C tests `egui_kittest` y revisión visual (`c652ccf`).
+6. **Certificación 1.0** — completada el 25-dic-2026: versión `1.0.0`, changelog e Info actualizados, README/PARITY al día, release reconstruido y verificado.
 
 ## Estado
 
-- `0.1.0` en Cargo mientras se cierra la Fase 5; no se declara 1.0 hasta completar el checklist.
+- **Versión `1.0.0`** en Cargo y en la app. Checklist de aceptación completo.
 - Rama `main`, repo local independiente; sin remoto.

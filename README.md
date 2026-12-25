@@ -111,7 +111,8 @@ El detalle completo está en [`docs/model.md`](docs/model.md). En resumen:
 - `crates/core/tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye un snapshot estricto de Skana + Pressure Point forzado contra la web.
 - `crates/core/tests/web_engine_arcane_info.rs`: 6 pruebas que comparan los textos de arcanos con la lógica de la webapp.
 - `crates/core/tests/engine.rs`: 9 pruebas históricas del motor antiguo (datos, catálogo, analítico, optimizador, Riven, exhaustiva).
-- `crates/app`: pruebas de mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas y pruebas de UI con `egui_kittest`.
+- `crates/app`: 13 pruebas unitarias (mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas) y 7 pruebas de UI con `egui_kittest` (navegación, Armas, Build, Rivens, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 %).
+- Verificación real de los flujos Auto en release: Skana + Auto arcanos elige `Melee Retaliation`; Kuva Nukor + Auto Progenitor elige `Cold`.
 - Auditoría real de la app en Windows (1320×860, 980×640 y zoom 150 %): catálogo, Build completa con marginales y simulación, Comparador de Rivens e Info.
 
 ## Límites reales

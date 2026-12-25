@@ -13,6 +13,17 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.0.0",
+        date: "25 dic 2026",
+        title: "Versión 1.0 — paridad con la webapp",
+        body: &[
+            "Motor exacto: port completo y verificado de sim.ts, fight.ts, combat.ts, precision.ts, marginal.ts, model.ts, compare.ts y buffReport.ts; 40/40 comprobaciones del fixture analítico y snapshot fightSim de semilla fija.",
+            "Build: Auto arcanos y Auto Progenitor, controles condicionales completos de arcanos, Exilus, Incarnon EVO2–EVO4, mods no poseídos, búsqueda exhaustiva con progreso, marginales % DPS ± IC 95 % por slot y panel de simulación de pelea con stacks dinámicos y gráfica DPS/s.",
+            "Comparador de Rivens con veredicto e IC 95 %, ventaja % DPS ± pp, DPS efectivo simulado, marginal propio y configuración de arcanos/Incarnon; catálogo de Armas exacto con columnas avanzadas, ordenación, rankings y detalle completo.",
+            "Biblioteca de 409 mods y 51 arcanos, Info/Modelo y Cambios; 42 tests de core + 13 unitarios + 7 de UI egui_kittest; revisión visual a 980×640, 1320×860 y zoom 150 %.",
+        ],
+    },
+    Entry {
         version: "0.1.0",
         date: "25 dic 2026",
         title: "Primera app nativa Rust",

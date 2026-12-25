@@ -32,7 +32,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 badge(ui, "Rust nativo", GREEN);
                 badge(ui, "Rayon", GOLD);
                 badge(ui, "Datos 21-dic-2026", MUTED);
-                badge(ui, "v0.1.0 · camino a 1.0", ACCENT);
+                badge(ui, "v1.0.0 · paridad con la webapp", GREEN);
             });
             ui.add_space(14.0);
 
@@ -129,12 +129,13 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Estado de paridad").size(17.0).strong().color(GOLD));
                 ui.label(
                     RichText::new(
-                        "Fases 1–4 completadas: el port exacto de sim.ts, fight.ts y combat.ts coincide con \
-                         el fixture web (40/40 comprobaciones analíticas y snapshot fightSim de semilla fija), \
-                         y web_engine incluye el optimizador, los marginales, la comparación de Rivens y el \
-                         buff report exactos. La UI de Build y Comparador de Rivens ya ejecuta ese motor en \
-                         hilos nativos. Versión 0.1.0; 1.0 solo cuando se cumpla todo el checklist de \
-                         docs/PARITY.md. Los límites reales de modelado están en Info.",
+                        "Versión 1.0: el motor exacto (sim.ts, fight.ts, combat.ts, precision.ts, \
+                         marginal.ts, model.ts, compare.ts y buffReport.ts) coincide con los fixtures \
+                         de la webapp y la UI cubre sus features: catálogo y detalle de armas, Build \
+                         con Auto arcanos/Progenitor, Exilus, arcanos condicionales, marginales \
+                         % DPS ± IC 95 % por slot, simulación de pelea con stacks y gráfica, \
+                         Biblioteca y Comparador de Rivens con IC 95 %. Checklist completo en \
+                         docs/PARITY.md; los límites reales de modelado están en Info.",
                     )
                     .size(12.5)
                     .color(TEXT),
