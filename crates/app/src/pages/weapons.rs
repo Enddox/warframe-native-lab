@@ -5,7 +5,7 @@ use warframe_core::{Slot, Weapon};
 use crate::app::WarframeApp;
 use crate::state::Page;
 use crate::theme::{CYAN, GOLD, MUTED, TEXT};
-use crate::widgets::{badge, card, fmt_num, fmt_pct, primary_button, secondary_button};
+use crate::widgets::{badge, card, combo, fmt_num, fmt_pct, primary_button, secondary_button};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,6 +13,10 @@ pub struct WeaponsPageState {
     pub slot: Slot,
     pub query: String,
     pub selected: Option<(Slot, String)>,
+    pub sort_by: String,
+    pub sort_desc: bool,
+    pub class_filter: String,
+    pub incarnon_only: bool,
 }
 
 impl Default for WeaponsPageState {
@@ -21,6 +25,10 @@ impl Default for WeaponsPageState {
             slot: Slot::Primary,
             query: String::new(),
             selected: None,
+            sort_by: "name".to_owned(),
+            sort_desc: false,
+            class_filter: String::new(),
+            incarnon_only: false,
         }
     }
 }
@@ -43,6 +51,10 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     let mut slot = app.weapons.slot;
     let mut query = app.weapons.query.clone();
     let mut selected = app.weapons.selected.clone();
+    let mut sort_by = app.weapons.sort_by.clone();
+    let mut sort_desc = app.weapons.sort_desc;
+    let mut class_filter = app.weapons.class_filter.clone();
+    let mut incarnon_only = app.weapons.incarnon_only;
     let mut action = Action::None;
 
     ui.add_space(6.0);
@@ -61,6 +73,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 if ui.selectable_label(slot == s, s.label()).clicked() {
                     slot = s;
                     selected = None;
+                    class_filter.clear();
                 }
             }
             ui.separator();
@@ -85,14 +98,98 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .color(GOLD),
             );
         });
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let sorts = [
+                ("name", "Nombre"),
+                ("damage", "Da?o"),
+                ("dps", "DPS sostenido"),
+                ("crit", "Cr?tico esperado"),
+                ("status", "Estado"),
+                ("fire", "Cadencia"),
+            ];
+            let current_sort = sorts
+                .iter()
+                .find(|(k, _)| *k == sort_by)
+                .map(|(_, l)| *l)
+                .unwrap_or("Nombre");
+            ui.label(RichText::new("Ordenar por").color(MUTED));
+            egui::ComboBox::from_id_salt("weapons_sort_combo")
+                .selected_text(current_sort)
+                .show_ui(ui, |ui| {
+                    for (k, label) in sorts {
+                        if ui
+                            .selectable_value(&mut sort_by, k.to_owned(), label)
+                            .changed()
+                        {
+                            sort_desc = k != "name";
+                        }
+                    }
+                });
+            if ui
+                .small_button(if sort_desc { "? Desc" } else { "? Asc" })
+                .on_hover_text("Cambiar direcci?n de ordenaci?n")
+                .clicked()
+            {
+                sort_desc = !sort_desc;
+            }
+            ui.separator();
+            let classes: Vec<String> = {
+                let mut c: Vec<String> = data
+                    .weapons_for(slot)
+                    .iter()
+                    .map(|w| w.class.clone())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                c.sort();
+                c.dedup();
+                c
+            };
+            let mut class_sel = if class_filter.is_empty() {
+                "(todas)".to_owned()
+            } else {
+                class_filter.clone()
+            };
+            let mut class_opts = vec!["(todas)".to_owned()];
+            class_opts.extend(classes);
+            ui.label(RichText::new("Clase").color(MUTED));
+            if combo(ui, "weapons_class_combo", &mut class_sel, &class_opts) {
+                class_filter = if class_sel == "(todas)" {
+                    String::new()
+                } else {
+                    class_sel
+                };
+                selected = None;
+            }
+            ui.checkbox(&mut incarnon_only, "Solo Incarnon");
+        });
     });
     ui.add_space(8.0);
 
-    let weapons: Vec<&Weapon> = data
+    let mut weapons: Vec<&Weapon> = data
         .weapons_for(slot)
         .iter()
-        .filter(|w| w.name.to_lowercase().contains(&query.to_lowercase()))
+        .filter(|w| {
+            w.name.to_lowercase().contains(&query.to_lowercase())
+                && (class_filter.is_empty() || w.class == class_filter)
+                && (!incarnon_only || w.incarnon)
+        })
         .collect();
+    weapons.sort_by(|a, b| {
+        let ord = match sort_by.as_str() {
+            "damage" => a.main().total_damage.total_cmp(&b.main().total_damage),
+            "dps" => a
+                .calc
+                .sustained
+                .unwrap_or(a.calc.exp_dps)
+                .total_cmp(&b.calc.sustained.unwrap_or(b.calc.exp_dps)),
+            "crit" => a.calc.crit_eff.total_cmp(&b.calc.crit_eff),
+            "status" => a.calc.sc.total_cmp(&b.calc.sc),
+            "fire" => a.calc.rate.total_cmp(&b.calc.rate),
+            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        };
+        if sort_desc { ord.reverse() } else { ord }
+    });
 
     let avail_h = (ui.available_height() - 230.0).max(240.0);
     egui::ScrollArea::vertical()
@@ -266,6 +363,10 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     app.weapons.slot = slot;
     app.weapons.query = query;
     app.weapons.selected = selected;
+    app.weapons.sort_by = sort_by;
+    app.weapons.sort_desc = sort_desc;
+    app.weapons.class_filter = class_filter;
+    app.weapons.incarnon_only = incarnon_only;
 
     match action {
         Action::None => {}
