@@ -72,6 +72,7 @@ fn weapon_combo(ui: &mut egui::Ui, data: &DataStore, form: &mut BuildForm) -> bo
                             form.weapon_name = w.name.clone();
                             form.attack_index = w.main_index;
                             form.arcane_name.clear();
+                            form.exilus_name.clear();
                             form.progenitor.clear();
                             form.incarnon = [-1, -1, -1];
                             changed_weapon = true;
@@ -332,6 +333,7 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) -> (
                         form.weapon_name = w.name.clone();
                         form.attack_index = w.main_index;
                         form.arcane_name.clear();
+                        form.exilus_name.clear();
                         form.progenitor.clear();
                         form.incarnon = [-1, -1, -1];
                         app.build.result = None;
@@ -438,6 +440,41 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) -> (
                         ui.checkbox(&mut form.arcane_active, "Condiciones del arcano activas");
                     if resp.changed() {
                         app.build.result = None;
+                    }
+                }
+            }
+            let exilus_mods: Vec<_> = data
+                .mods_for_weapon(&w)
+                .iter()
+                .filter(|m| m.exilus)
+                .collect();
+            if !exilus_mods.is_empty() {
+                let mut ex_opts = vec!["(ninguno)".to_owned()];
+                ex_opts.extend(exilus_mods.iter().map(|m| m.name.clone()));
+                let mut ex_sel = if form.exilus_name.is_empty() {
+                    "(ninguno)".to_owned()
+                } else {
+                    form.exilus_name.clone()
+                };
+                ui.horizontal(|ui| {
+                    ui.label("Exilus");
+                    if combo(ui, "build_exilus_combo", &mut ex_sel, &ex_opts) {
+                        form.exilus_name = if ex_sel == "(ninguno)" {
+                            String::new()
+                        } else {
+                            ex_sel.clone()
+                        };
+                        app.build.result = None;
+                    }
+                });
+                if !form.exilus_name.is_empty() {
+                    if let Some(m) = exilus_mods.iter().find(|m| m.name == form.exilus_name) {
+                        let note = if m.note.is_empty() {
+                            "Ranura Exilus informativa: no altera el da?o a un objetivo ?nico."
+                        } else {
+                            m.note.as_str()
+                        };
+                        ui.label(RichText::new(note).size(11.0).color(MUTED));
                     }
                 }
             }

@@ -39,6 +39,7 @@ pub struct BuildForm {
     pub attack_index: usize,
     pub enemy: EnemyConfig,
     pub arcane_name: String,
+    pub exilus_name: String,
     pub progenitor: String,
     pub incarnon: [i32; 3],
     pub forced_names: Vec<String>,
@@ -71,6 +72,7 @@ impl Default for BuildForm {
                 shield_gate: false,
             },
             arcane_name: String::new(),
+            exilus_name: String::new(),
             progenitor: String::new(),
             incarnon: [-1, -1, -1],
             forced_names: Vec::new(),
@@ -110,6 +112,23 @@ impl BuildForm {
                 self.enemy.armor_cap = 0.0;
             }
         }
+        if !self.exilus_name.is_empty() {
+            let valid = self.selected_weapon_name_for_exilus(data).is_some_and(|w| {
+                data.mods_for_weapon(w)
+                    .iter()
+                    .any(|m| m.exilus && m.name == self.exilus_name)
+            });
+            if !valid {
+                self.exilus_name.clear();
+            }
+        }
+    }
+
+    fn selected_weapon_name_for_exilus<'a>(
+        &self,
+        data: &'a DataStore,
+    ) -> Option<&'a warframe_core::Weapon> {
+        data.weapon(self.weapon_slot, &self.weapon_name)
     }
 
     pub fn enemy_stats(&self, data: &DataStore) -> EnemyStats {
@@ -205,6 +224,7 @@ impl RivenForm {
             attack_index: self.attack_index,
             enemy: self.enemy.clone(),
             arcane_name: self.arcane_name.clone(),
+            exilus_name: String::new(),
             progenitor: self.progenitor.clone(),
             incarnon: self.incarnon,
             forced_names: Vec::new(),
