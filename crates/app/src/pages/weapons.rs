@@ -275,7 +275,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             app.build.form.attack_index = idx;
             app.build.form.arcane_name.clear();
             app.build.form.progenitor.clear();
-            app.build.form.incarnon = [0, 0, 0];
+            app.build.form.incarnon = [-1, -1, -1];
             app.build.result = None;
             app.build.error = None;
             app.page = Page::Build;
@@ -286,7 +286,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             app.riven.form.attack_index = idx;
             app.riven.form.arcane_name.clear();
             app.riven.form.progenitor.clear();
-            app.riven.form.incarnon = [0, 0, 0];
+            app.riven.form.incarnon = [-1, -1, -1];
             app.riven.result = None;
             app.riven.error = None;
             app.page = Page::Riven;

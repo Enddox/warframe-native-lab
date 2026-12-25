@@ -23,7 +23,8 @@ pub struct BuildOptions {
     pub melee_exposure_stacks: f64,
     pub primary_overcharge_energy: f64,
     pub progenitor: Option<String>,
-    pub incarnon: [usize; 3],
+    pub incarnon: [i32; 3],
+    pub evo_rl_override: f64,
 }
 
 impl Default for BuildOptions {
@@ -42,7 +43,8 @@ impl Default for BuildOptions {
             melee_exposure_stacks: 4.0,
             primary_overcharge_energy: 1000.0,
             progenitor: None,
-            incarnon: [0, 0, 0],
+            incarnon: [-1, -1, -1],
+            evo_rl_override: 0.0,
         }
     }
 }
@@ -223,7 +225,9 @@ fn apply_incarnon_and_progenitor(
     let mut evo_rl = 0.0;
     let mut changed = false;
     if let Some(inc) = data.incarnon_for(&weapon.name) {
-        if let Some(perk) = inc.evo2.get(opts.incarnon[0]) {
+        if opts.incarnon[0] >= 0
+            && let Some(perk) = inc.evo2.get(opts.incarnon[0] as usize)
+        {
             if !is_aoe {
                 let old_base = entry.damage.sum().max(1e-9);
                 let mut new_base = old_base;
@@ -248,14 +252,18 @@ fn apply_incarnon_and_progenitor(
                 }
             }
         }
-        if let Some(perk) = inc.evo3.get(opts.incarnon[1]) {
+        if opts.incarnon[1] >= 0
+            && let Some(perk) = inc.evo3.get(opts.incarnon[1] as usize)
+        {
             if !is_inc {
                 if let Some(rl) = perk.reload_speed {
                     evo_rl = rl;
                 }
             }
         }
-        if let Some(perk) = inc.evo4.get(opts.incarnon[2]) {
+        if opts.incarnon[2] >= 0
+            && let Some(perk) = inc.evo4.get(opts.incarnon[2] as usize)
+        {
             if let Some(cc) = perk.base_crit {
                 entry.crit_chance += cc;
                 changed = true;
@@ -410,7 +418,7 @@ pub fn configure(
     if no_mag_bonus {
         b_mag = 0.0;
     }
-    b_rl += evo_rl;
+    b_rl += evo_rl + opts.evo_rl_override;
     if locks.contains("fr") {
         b_fr = 0.0;
     }

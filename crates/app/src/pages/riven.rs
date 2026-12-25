@@ -34,7 +34,7 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                         form.attack_index = w.main_index;
                         form.arcane_name.clear();
                         form.progenitor.clear();
-                        form.incarnon = [0, 0, 0];
+                        form.incarnon = [-1, -1, -1];
                     }
                     dirty = true;
                 }
@@ -56,7 +56,7 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                                 form.attack_index = w.main_index;
                                 form.arcane_name.clear();
                                 form.progenitor.clear();
-                                form.incarnon = [0, 0, 0];
+                                form.incarnon = [-1, -1, -1];
                                 dirty = true;
                             }
                         }
@@ -94,16 +94,17 @@ fn config_panel(ui: &mut egui::Ui, data: &DataStore, app: &mut WarframeApp) {
                     if list.is_empty() {
                         continue;
                     }
-                    let options: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
-                    form.incarnon[slot] = form.incarnon[slot].min(list.len().saturating_sub(1));
+                    let mut options = vec!["(ninguno)".to_owned()];
+                    options.extend(list.iter().map(|p| p.name.clone()));
+                    let mut pick = if form.incarnon[slot] < 0 {
+                        0
+                    } else {
+                        (form.incarnon[slot] as usize + 1).min(options.len() - 1)
+                    };
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(*label).size(12.0).color(MUTED));
-                        if combo_index(
-                            ui,
-                            &format!("riven_inc_{slot}"),
-                            &mut form.incarnon[slot],
-                            &options,
-                        ) {
+                        if combo_index(ui, &format!("riven_inc_{slot}"), &mut pick, &options) {
+                            form.incarnon[slot] = if pick == 0 { -1 } else { (pick - 1) as i32 };
                             dirty = true;
                         }
                     });
