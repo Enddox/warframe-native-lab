@@ -10,6 +10,7 @@ use warframe_core::{Arcane, BuildOptions, DataStore, EnemyStats, Mod, Slot, Weap
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Page {
     #[default]
+    Home,
     Weapons,
     Build,
     Riven,
@@ -21,6 +22,7 @@ pub enum Page {
 impl Page {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Home => "Inicio",
             Self::Weapons => "Armas",
             Self::Build => "Build",
             Self::Riven => "Comparar Rivens",

@@ -294,6 +294,7 @@ impl eframe::App for WarframeApp {
                 );
                 ui.separator();
                 for page in [
+                    Page::Home,
                     Page::Weapons,
                     Page::Build,
                     Page::Riven,
@@ -362,6 +363,7 @@ impl eframe::App for WarframeApp {
                 return;
             }
             match self.page {
+                Page::Home => pages::home::show(self, ui),
                 Page::Weapons => pages::weapons::show(self, ui),
                 Page::Build => pages::build::show(self, ui),
                 Page::Riven => pages::riven::show(self, ui),

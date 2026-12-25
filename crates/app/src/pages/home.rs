@@ -1,0 +1,142 @@
+use eframe::egui::{self, RichText};
+
+use crate::app::WarframeApp;
+use crate::state::Page;
+use crate::theme::{ACCENT, CYAN, GOLD, GREEN, MUTED, TEXT};
+use crate::widgets::{badge, card, primary_button, stat_tile};
+
+pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
+    let data = app.data.clone();
+    let mut go: Option<Page> = None;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(18.0);
+            ui.label(
+                RichText::new("WARFRAME NATIVE LAB")
+                    .size(34.0)
+                    .strong()
+                    .color(ACCENT),
+            );
+            ui.label(
+                RichText::new(
+                    "Optimizador de builds y comparador de Rivens 100% Rust, nativo y local. \
+                     Motor de daño, datos verificados y simulación Monte Carlo sin navegador.",
+                )
+                .size(15.0)
+                .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                badge(ui, "egui / eframe 0.36", CYAN);
+                badge(ui, "Rust nativo", GREEN);
+                badge(ui, "Rayon", GOLD);
+                badge(ui, "Datos 21-dic-2026", MUTED);
+                badge(ui, "v0.1.0 · camino a 1.0", ACCENT);
+            });
+            ui.add_space(14.0);
+
+            ui.horizontal_wrapped(|ui| {
+                stat_tile(ui, "Armas", &format!("{}", data.primary.len() + data.secondary.len() + data.melee.len()), GOLD);
+                stat_tile(ui, "Primarias", &format!("{}", data.primary.len()), CYAN);
+                stat_tile(ui, "Secundarias", &format!("{}", data.secondary.len()), CYAN);
+                stat_tile(ui, "Melee", &format!("{}", data.melee.len()), CYAN);
+                stat_tile(ui, "Mods", &format!("{}", data.mods.all.len()), GREEN);
+                stat_tile(ui, "Arcanos", &format!("{}", data.arcanes.len()), GREEN);
+                stat_tile(ui, "Facciones", &format!("{}", data.factions.len()), GOLD);
+                stat_tile(ui, "Incarnon", &format!("{}", data.incarnon.len()), GOLD);
+            });
+            ui.add_space(16.0);
+
+            ui.label(RichText::new("Herramientas").size(19.0).strong().color(TEXT));
+            ui.add_space(6.0);
+            ui.columns(2, |cols| {
+                card(&mut cols[0], |ui| {
+                    ui.label(RichText::new("Catálogo de armas").size(17.0).strong().color(CYAN));
+                    ui.label(
+                        RichText::new(
+                            "623 armas con estadísticas, modos de ataque, ordenación, filtros, \
+                             enlaces wiki y acceso directo a Build o Riven compare.",
+                        )
+                        .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    if primary_button(ui, "Explorar armas").clicked() {
+                        go = Some(Page::Weapons);
+                    }
+                });
+                card(&mut cols[1], |ui| {
+                    ui.label(RichText::new("Build optimizer").size(17.0).strong().color(ACCENT));
+                    ui.label(
+                        RichText::new(
+                            "Elige arma, objetivo, arcano, Exilus, Incarnon, mods forzados y Riven. \
+                             El motor analítico busca, el determinista criba y Monte Carlo decide.",
+                        )
+                        .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    if primary_button(ui, "Optimizar build").clicked() {
+                        go = Some(Page::Build);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            ui.columns(2, |cols| {
+                card(&mut cols[0], |ui| {
+                    ui.label(RichText::new("Comparador de Rivens").size(17.0).strong().color(GOLD));
+                    ui.label(
+                        RichText::new(
+                            "Dos Rivens completos, cada uno rodeado de sus mejores 7 mods, \
+                             comparados contra el mismo objetivo con semillas comunes.",
+                        )
+                        .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    if primary_button(ui, "Comparar Rivens").clicked() {
+                        go = Some(Page::Riven);
+                    }
+                });
+                card(&mut cols[1], |ui| {
+                    ui.label(RichText::new("Biblioteca").size(17.0).strong().color(GREEN));
+                    ui.label(
+                        RichText::new(
+                            "409 mods y 51 arcanos con búsqueda, estado de modelado, \
+                             resumen de efectos y enlace a la WARFRAME Wiki.",
+                        )
+                        .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    if primary_button(ui, "Abrir biblioteca").clicked() {
+                        go = Some(Page::Library);
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            card(ui, |ui| {
+                ui.label(RichText::new("Estado de paridad").size(17.0).strong().color(GOLD));
+                ui.label(
+                    RichText::new(
+                        "Fase 1 y Fase 2 completadas: el port exacto de sim.ts, fight.ts y combat.ts \
+                         coincide con el fixture web (40/40 comprobaciones analíticas y snapshot \
+                         fightSim de semilla fija). Fase 3 (optimizador/marginales) en curso; la UI \
+                         se conectará al motor exacto al cerrar la paridad. Versión 0.1.0; 1.0 solo \
+                         cuando se cumpla todo el checklist de docs/PARITY.md.",
+                    )
+                    .size(12.5)
+                    .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Ver Info / Modelo").clicked() {
+                        go = Some(Page::Info);
+                    }
+                    if ui.button("Ver cambios").clicked() {
+                        go = Some(Page::Changelog);
+                    }
+                });
+            });
+        });
+    if let Some(p) = go {
+        app.page = p;
+    }
+}
