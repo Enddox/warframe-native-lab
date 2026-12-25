@@ -10,7 +10,7 @@ La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero toda
 - [x] `sim.ts` portado completo en `web_engine/sim.rs`: mods modelados, sets, condicionales, Tau + IPS, elementos, arcanos del fixture, `dmgPerStatus`, `punctureStacks`, `forceProc`, `procConvert`, `orderings()` y helpers.
 - [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate anal?tico y `engage` exactos frente al fixture.
 - [x] `combat.ts` portado completo en `web_engine/combat.rs`: motor de eventos, estados, DoTs, capas, timers, Galvanized, arcanos, `runFightSim`, `fightSim`, `discreteOnce`/`discreteSustained` y traza. Verificado adem?s en 24 escenarios adicionales contra el motor TS real.
-- [ ] `precision.ts`, `marginal.ts` y `model.ts` portados (Fase 3 en curso).
+- [x] `precision.ts`, `marginal.ts` y `model.ts` portados en `web_engine` (Fase 3, commit `eb38fc7`): optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados, comparador de Rivens y `buffReport`; 25 tests nuevos incluidos.
 
 ### Interfaz y features
 - [ ] Catálogo con todas las columnas, ordenación, rangos, filtros y detalle de arma de la web.
