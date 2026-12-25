@@ -223,16 +223,31 @@ fn enemy_panel(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut BuildForm) -> boo
     });
     let enemy = form.preview_enemy(cat);
     ui.horizontal_wrapped(|ui| {
-        stat_line(ui, "Salud escalada", &fmt_num(num(&enemy, "health"), 0), GOLD);
+        stat_line(
+            ui,
+            "Salud escalada",
+            &fmt_num(num(&enemy, "health"), 0),
+            GOLD,
+        );
         ui.separator();
         stat_line(ui, "Escudo", &fmt_num(num(&enemy, "shield"), 0), CYAN);
         ui.separator();
-        stat_line(ui, "Armadura", &format!("{:.0}", num(&enemy, "armor")), TEXT);
+        stat_line(
+            ui,
+            "Armadura",
+            &format!("{:.0}", num(&enemy, "armor")),
+            TEXT,
+        );
         ui.separator();
         stat_line(ui, "DR", &fmt_pct(num(&enemy, "dr"), 1), ACCENT);
         if num(&enemy, "overguard") > 0.0 {
             ui.separator();
-            stat_line(ui, "Overguard", &fmt_num(num(&enemy, "overguard"), 0), GREEN);
+            stat_line(
+                ui,
+                "Overguard",
+                &fmt_num(num(&enemy, "overguard"), 0),
+                GREEN,
+            );
         }
     });
     if let Some(note) = faction_stat_note(cat, &form.enemy.faction) {
@@ -256,7 +271,11 @@ fn incarnon_panel(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut BuildForm) {
             .strong()
             .color(GOLD),
     );
-    if let Some(note) = inc.get("evo1").and_then(|e| e.get("note")).and_then(Value::as_str) {
+    if let Some(note) = inc
+        .get("evo1")
+        .and_then(|e| e.get("note"))
+        .and_then(Value::as_str)
+    {
         if !note.is_empty() {
             ui.label(RichText::new(note).size(11.5).color(MUTED));
         }
@@ -351,9 +370,7 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
         if weapon_changed {
             app.build.result = None;
         }
-        if let Some(w) = cat
-            .weapon(form.weapon_slot.label(), &form.weapon_name)
-        {
+        if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
             ui.horizontal_wrapped(|ui| {
                 if !w.cls.is_empty() {
                     badge(ui, &w.cls, CYAN);
@@ -439,9 +456,7 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 .color(GOLD),
         );
         ui.add_space(4.0);
-        if let Some(w) = cat
-            .weapon(form.weapon_slot.label(), &form.weapon_name)
-        {
+        if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
             let arcanes = usable_arcane_names(cat, &w);
             let mut options = vec!["(ninguno)".to_owned()];
             options.extend(arcanes);
@@ -495,7 +510,9 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 if !form.exilus_name.is_empty() {
                     let note = mod_note(cat, &form.exilus_name)
                         .filter(|n| !n.is_empty())
-                        .unwrap_or("Ranura Exilus informativa: no altera el daño a un objetivo único.");
+                        .unwrap_or(
+                            "Ranura Exilus informativa: no altera el daño a un objetivo único.",
+                        );
                     ui.label(RichText::new(note).size(11.0).color(MUTED));
                 }
             }
@@ -570,7 +587,8 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 form.forced_names.remove(i);
                 changed_forced = true;
             }
-            if form.forced_names.len() < max_forced && ui.button("+ Añadir mod forzado").clicked() {
+            if form.forced_names.len() < max_forced && ui.button("+ Añadir mod forzado").clicked()
+            {
                 form.forced_names.push(String::new());
                 changed_forced = true;
             }
@@ -738,7 +756,7 @@ fn mod_card(
         .corner_radius(4.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.set_min_width(260.0);
+            ui.set_max_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("{}.", index + 1))
@@ -747,7 +765,7 @@ fn mod_card(
                 );
                 let name = txt(m, "name");
                 let name = if name.is_empty() { "Mod" } else { name };
-                ui.label(RichText::new(name).strong().color(TEXT));
+                ui.add(egui::Label::new(RichText::new(name).strong().color(TEXT)).truncate());
                 if m.get("isRiven") == Some(&Value::Bool(true)) {
                     badge(ui, "Riven", GOLD);
                 }
@@ -763,7 +781,7 @@ fn mod_card(
                 category
             };
             if !body.is_empty() {
-                ui.label(RichText::new(body).size(11.0).color(MUTED));
+                ui.add(egui::Label::new(RichText::new(body).size(11.0).color(MUTED)).wrap());
             }
         });
 }
@@ -816,7 +834,13 @@ fn exhaustive_banner(ui: &mut egui::Ui, x: &ExhaustiveInfo) {
     ui.add_space(6.0);
 }
 
-fn compare_row(ui: &mut egui::Ui, label: &str, stock: String, built: String, change: Option<String>) {
+fn compare_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    stock: String,
+    built: String,
+    change: Option<String>,
+) {
     ui.label(RichText::new(label).color(MUTED));
     ui.label(stock);
     ui.label(RichText::new(built).color(TEXT));
@@ -845,8 +869,18 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
     });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        stat_tile(ui, "DPS analítico", &fmt_num(analysis.analytic.dps, 0), CYAN);
-        stat_tile(ui, "DPS directo", &fmt_num(analysis.analytic.direct, 0), GOLD);
+        stat_tile(
+            ui,
+            "DPS analítico",
+            &fmt_num(analysis.analytic.dps, 0),
+            CYAN,
+        );
+        stat_tile(
+            ui,
+            "DPS directo",
+            &fmt_num(analysis.analytic.direct, 0),
+            GOLD,
+        );
         stat_tile(ui, "DPS DoT", &fmt_num(analysis.analytic.dot, 0), ACCENT);
         stat_tile(
             ui,
@@ -885,7 +919,11 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
                     "{} · {} mods en {} ranuras",
                     res.w.name,
                     res.chosen.len(),
-                    if is_melee { "Melee" } else { res.w.slot.as_str() }
+                    if is_melee {
+                        "Melee"
+                    } else {
+                        res.w.slot.as_str()
+                    }
                 ))
                 .color(MUTED),
             );
@@ -914,17 +952,10 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
             .filter(|m| txt(m, "set") == "Sacrificial")
             .count()
             >= 2;
-        egui::Grid::new("build_mods_grid")
-            .num_columns(2)
-            .spacing(egui::vec2(8.0, 6.0))
-            .show(ui, |ui| {
-                for (row, chunk) in res.chosen.chunks(2).enumerate() {
-                    for (col, m) in chunk.iter().enumerate() {
-                        mod_card(ui, row * 2 + col, m, is_melee, kinbound, sacrificial);
-                    }
-                    ui.end_row();
-                }
-            });
+        for (i, m) in res.chosen.iter().enumerate() {
+            mod_card(ui, i, m, is_melee, kinbound, sacrificial);
+            ui.add_space(4.0);
+        }
         if res.chosen.is_empty() {
             ui.label(RichText::new("Sin mods elegidos.").color(MUTED));
         }
@@ -1067,9 +1098,7 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
                 .color(TEXT),
         );
         ui.add_space(4.0);
-        let mut rows: Vec<usize> = (0..TYPES.len())
-            .filter(|&i| cfg.lam_t[i] > 1e-6)
-            .collect();
+        let mut rows: Vec<usize> = (0..TYPES.len()).filter(|&i| cfg.lam_t[i] > 1e-6).collect();
         rows.sort_by(|&a, &b| {
             let ca = res.contrib.get(TYPES[a]).copied().unwrap_or(0.0);
             let cb = res.contrib.get(TYPES[b]).copied().unwrap_or(0.0);
@@ -1143,8 +1172,16 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
         let enemy_name = txt(&res.enemy, "name");
         let level = num(&res.enemy, "level");
         let input_level = num(&res.enemy, "inputLevel");
-        let sp = res.enemy.get("steelPath").and_then(Value::as_bool).unwrap_or(false);
-        let eximus = res.enemy.get("eximus").and_then(Value::as_bool).unwrap_or(false);
+        let sp = res
+            .enemy
+            .get("steelPath")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let eximus = res
+            .enemy
+            .get("eximus")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         ui.label(
             RichText::new(format!(
                 "Objetivo: {} · nivel {:.0}{}{} · salud {} · escudo {} · armadura {} · DR {}% · pool {}",
@@ -1241,7 +1278,11 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Stock vs. built (analítico)").strong().color(CYAN));
+        ui.label(
+            RichText::new("Stock vs. built (analítico)")
+                .strong()
+                .color(CYAN),
+        );
         egui::Grid::new("stock_built_grid")
             .num_columns(4)
             .striped(true)
@@ -1283,7 +1324,8 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
                     format!("{:.2}", cfg.lam),
                     pct_change(cfg.lam, res.stock.cfg.lam),
                 );
-                let crits_stock = res.stock.cfg.cc.min(1.0) * res.stock.cfg.rate * res.stock.cfg.p_pellets;
+                let crits_stock =
+                    res.stock.cfg.cc.min(1.0) * res.stock.cfg.rate * res.stock.cfg.p_pellets;
                 let crits_built = cfg.cc.min(1.0) * cfg.rate * cfg.p_pellets;
                 compare_row(
                     ui,
@@ -1324,7 +1366,11 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
                 }
                 compare_row(
                     ui,
-                    if is_melee { "Velocidad de ataque" } else { "Cadencia" },
+                    if is_melee {
+                        "Velocidad de ataque"
+                    } else {
+                        "Cadencia"
+                    },
                     format!("{:.2}", res.stock.cfg.rate),
                     format!("{:.2}", cfg.rate),
                     pct_change(cfg.rate, res.stock.cfg.rate),
@@ -1417,11 +1463,8 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
             .color(MUTED),
         );
         if !mc.procs.is_empty() {
-            let mut procs: Vec<(&String, &f64)> = mc
-                .procs
-                .iter()
-                .filter(|(_, v)| **v > 1e-6)
-                .collect();
+            let mut procs: Vec<(&String, &f64)> =
+                mc.procs.iter().filter(|(_, v)| **v > 1e-6).collect();
             procs.sort_by(|a, b| b.1.total_cmp(a.1));
             if !procs.is_empty() {
                 let list: Vec<String> = procs
@@ -1492,10 +1535,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .show(&mut cols[0], |ui| {
                         config_panel(ui, cat, app);
                     });
+                let result_w = cols[1].available_width();
                 egui::ScrollArea::vertical()
                     .id_salt("build_result_scroll")
                     .auto_shrink([false, false])
                     .show(&mut cols[1], |ui| {
+                        ui.set_max_width(result_w);
                         if let Some(outcome) = app.build.result.clone() {
                             result_view(ui, &outcome.result, &outcome.analysis);
                         } else if loading {

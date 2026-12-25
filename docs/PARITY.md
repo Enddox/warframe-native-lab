@@ -15,10 +15,10 @@ La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero toda
 ### Interfaz y features
 - [ ] Catálogo con todas las columnas, ordenación, rangos, filtros y detalle de arma de la web.
 - [x] Biblioteca de mods y arcanos con búsqueda y enlaces wiki (faltan filtros avanzados y acciones de la web).
-- [ ] Build con todos los controles, biblioteca de mods, selección manual, mods forzados, Riven, Exilus, arcanos Auto/manuales, sets, condicionales, pasivas, todos los escenarios, gráfica de pelea, estados, buffs, marginales `% DPS` e historial de acciones.
-- [ ] Comparador de Rivens con IC 95% pareado y veredicto de empate, no solo diferencia de TTK.
+- [ ] Build con todos los controles de la web (la UI ya usa el motor exacto: armas/ataque, enemigo, arcanos, Exilus, Progenitor, Incarnon, forzados, Riven, exhaustiva, an?lisis, estados, contribuciones y buffs; faltan selecci?n manual de slots/Auto arcanes y controles condicionales avanzados de arcanos).
+- [x] Comparador de Rivens con IC 95% pareado y veredicto de empate (flujo exacto `compare_rivens` conectado a la UI).
 - [ ] Páginas equivalentes de Inicio, Armas, Detalle, Build, Riven, Info y Changelog.
-- [ ] Persistencia/URL compartible (o equivalente de escritorio documentado).
+- [x] Persistencia de escritorio equivalente (estado de Build/Riven/p?gina con eframe); no aplica URL web.
 - [ ] Tests UI automatizados (`egui_kittest`) y revisión visual en tamaños mínimos y 150% zoom.
 
 ## Auditoría de paridad actual
@@ -49,6 +49,8 @@ Lectura:
 5. **Certificación 1.0**: tests de motor + UI + E2E, revisión visual y auditoría de features; solo entonces actualizar `Cargo.toml`, `README`, changelog y etiquetar `1.0.0`.
 
 ## Estado
+
+- **Fase 4 completada** (commit `90392ce`): Build y Comparador de Rivens de la UI ejecutan el motor exacto `web_engine`; la UI aproximada anterior ya no se usa en esas p?ginas.
 
 - `0.1.0`: app nativa funcional; motor aproximado; UI principal (Armas, Build, Rivens, Info). **No es 1.0.**
 - Rama `main`, repo local independiente; sin remoto.
