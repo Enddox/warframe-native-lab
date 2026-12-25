@@ -6,11 +6,11 @@ La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero toda
 
 ### Motor
 - [x] `engineCases` del fixture web (5 casos, 40 comprobaciones): coinciden exactamente con `web_engine` (tolerancia 12/9 d?gitos; commit `76967d1`).
-- [ ] `fightSim` con semilla fija: mismas muertes, medias y procs que el snapshot web (Fase 2 en curso).
+- [x] `fightSim` con semilla fija: `mean`, `kills` y `procs` coinciden con el snapshot web (tolerancia 12 d?gitos; commit `fc803ab`).
 - [x] `sim.ts` portado completo en `web_engine/sim.rs`: mods modelados, sets, condicionales, Tau + IPS, elementos, arcanos del fixture, `dmgPerStatus`, `punctureStacks`, `forceProc`, `procConvert`, `orderings()` y helpers.
 - [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate anal?tico y `engage` exactos frente al fixture.
-- [ ] `combat.ts` portado completo: Fase 2 en curso (motor de eventos, `fightSim` y snapshot de semilla fija).
-- [ ] `precision.ts`, `marginal.ts` y `model.ts` portados: optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados y comparador de Rivens.
+- [x] `combat.ts` portado completo en `web_engine/combat.rs`: motor de eventos, estados, DoTs, capas, timers, Galvanized, arcanos, `runFightSim`, `fightSim`, `discreteOnce`/`discreteSustained` y traza. Verificado adem?s en 24 escenarios adicionales contra el motor TS real.
+- [ ] `precision.ts`, `marginal.ts` y `model.ts` portados (Fase 3 en curso).
 
 ### Interfaz y features
 - [ ] Catálogo con todas las columnas, ordenación, rangos, filtros y detalle de arma de la web.
