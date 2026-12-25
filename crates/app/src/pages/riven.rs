@@ -5,7 +5,7 @@ use warframe_core::web_engine::WebCatalog;
 use warframe_core::web_engine::compare::{
     CompareResult, ComparedBuild, WinnerKind, riven_has_stats,
 };
-use warframe_core::web_engine::model::{self, fx_text, RivenState};
+use warframe_core::web_engine::model::{self, RivenState, fx_text};
 use warframe_core::web_engine::sim;
 
 use crate::app::WarframeApp;
@@ -179,9 +179,7 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                         }
                     });
             });
-        if let Some(w) = cat
-            .weapon(form.weapon_slot.label(), &form.weapon_name)
-        {
+        if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
             ui.horizontal_wrapped(|ui| {
                 if !w.cls.is_empty() {
                     badge(ui, &w.cls, CYAN);
@@ -329,7 +327,12 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
         ui.horizontal_wrapped(|ui| {
             stat_line(ui, "Salud", &fmt_num(num(&enemy, "health"), 0), GOLD);
             ui.separator();
-            stat_line(ui, "Armadura", &format!("{:.0}", num(&enemy, "armor")), TEXT);
+            stat_line(
+                ui,
+                "Armadura",
+                &format!("{:.0}", num(&enemy, "armor")),
+                TEXT,
+            );
             ui.separator();
             stat_line(ui, "Pool", &fmt_num(num(&enemy, "pool"), 0), CYAN);
         });
@@ -475,7 +478,11 @@ fn result_card(
                     badge(ui, &format!("{} DPS", fmt_num(dps, 0)), GREEN);
                 }
             });
-            ui.label(RichText::new(riven_summary_state(&data.rv)).size(11.5).color(MUTED));
+            ui.label(
+                RichText::new(riven_summary_state(&data.rv))
+                    .size(11.5)
+                    .color(MUTED),
+            );
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 stat_tile(
@@ -538,9 +545,12 @@ fn result_card(
             );
             ui.add_space(6.0);
             ui.label(
-                RichText::new(format!("{} mods elegidos alrededor del Riven", data.chosen.len()))
-                    .strong()
-                    .color(TEXT),
+                RichText::new(format!(
+                    "{} mods elegidos alrededor del Riven",
+                    data.chosen.len()
+                ))
+                .strong()
+                .color(TEXT),
             );
             let kinbound = data
                 .chosen
@@ -564,16 +574,12 @@ fn result_card(
                 };
                 let fx = fx_text(m, melee, kinbound, sacrificial);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("{}.", i + 1))
-                            .size(11.0)
-                            .color(GOLD),
-                    );
-                    ui.label(
-                        RichText::new(name)
-                            .strong()
-                            .color(if is_riven { GOLD } else { TEXT }),
-                    )
+                    ui.label(RichText::new(format!("{}.", i + 1)).size(11.0).color(GOLD));
+                    ui.label(RichText::new(name).strong().color(if is_riven {
+                        GOLD
+                    } else {
+                        TEXT
+                    }))
                     .on_hover_text(fx.clone());
                     if !fx.is_empty() {
                         ui.label(RichText::new(fx).size(11.0).color(MUTED));
@@ -613,10 +619,13 @@ fn verdict_text(cr: &CompareResult) -> (String, String) {
             let label = if is_a { "Riven A" } else { "Riven B" };
             let other = if is_a { "Riven B" } else { "Riven A" };
             let title = format!("{label} gana");
-            let adv = v
-                .advantage
-                .as_ref()
-                .or_else(|| if is_a { cr.a_over_b.as_ref() } else { cr.b_over_a.as_ref() });
+            let adv = v.advantage.as_ref().or_else(|| {
+                if is_a {
+                    cr.a_over_b.as_ref()
+                } else {
+                    cr.b_over_a.as_ref()
+                }
+            });
             let body = match adv.and_then(|a| a.gain.map(|g| (g, a))) {
                 Some((gain, est)) => format!(
                     "{label} es mejor: {}% DPS ±{} pp sobre {other} en la simulación emparejada \
@@ -627,11 +636,7 @@ fn verdict_text(cr: &CompareResult) -> (String, String) {
                     cr.horizon
                 ),
                 None => {
-                    let loser = if v
-                        .signed
-                        .as_ref()
-                        .is_some_and(|s| s.missing_variant > 0)
-                    {
+                    let loser = if v.signed.as_ref().is_some_and(|s| s.missing_variant > 0) {
                         format!(
                             "Riven {} nunca mató dentro del horizonte de {:.0} s",
                             if is_a { "B" } else { "A" },

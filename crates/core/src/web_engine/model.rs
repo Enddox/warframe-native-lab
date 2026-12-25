@@ -39,18 +39,18 @@
 //! - For two-Riven comparison use [`compare_rivens`](crate::web_engine::compare::compare_rivens)
 //!   and [`verdict_of`](crate::web_engine::compare::verdict_of).
 
-use crate::web_engine::combat::{
-    engage_discrete, fight_sim, DiscreteResult, FightSimResult,
-};
-use crate::web_engine::enemy;
-use crate::web_engine::fight::{engage, EngageResult};
-use crate::web_engine::precision::{horizon_for_rate, race_monte_carlo, McCandidate, McRaceOptions};
-use crate::web_engine::sim::{
-    self, better, configure, evaluate, get_num, get_str, js_round, orderings, prepare, Config,
-    EvalResult, PreparedBase, TYPES,
-};
 use crate::web_engine::WebCatalog;
-use serde_json::{json, Map, Value};
+use crate::web_engine::combat::{DiscreteResult, FightSimResult, engage_discrete, fight_sim};
+use crate::web_engine::enemy;
+use crate::web_engine::fight::{EngageResult, engage};
+use crate::web_engine::precision::{
+    McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
+};
+use crate::web_engine::sim::{
+    self, Config, EvalResult, PreparedBase, TYPES, better, configure, evaluate, get_num, get_str,
+    js_round, orderings, prepare,
+};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -641,7 +641,11 @@ fn jfield_num(v: &Value, key: &str) -> f64 {
 
 fn js_truthy_num(v: Option<&Value>) -> Option<f64> {
     let x = js_parse_float(v);
-    if x.is_finite() && x != 0.0 { Some(x) } else { None }
+    if x.is_finite() && x != 0.0 {
+        Some(x)
+    } else {
+        None
+    }
 }
 
 fn truthy_or(v: Option<&Value>, default: f64) -> f64 {
@@ -939,7 +943,10 @@ pub fn weapon_passive(name: &str) -> Option<Value> {
 /// Web `WEAPON_PASSIVES` map (name -> JSON object).
 pub fn weapon_passives() -> Value {
     let mut m = Map::new();
-    m.insert("Vesper 77".to_string(), weapon_passive("Vesper 77").unwrap());
+    m.insert(
+        "Vesper 77".to_string(),
+        weapon_passive("Vesper 77").unwrap(),
+    );
     Value::Object(m)
 }
 
@@ -1081,7 +1088,11 @@ pub fn apply_incarnon(
             ) {
                 ms += per * max;
             }
-            let scale = if old_base > 0.0 { base_dmg / old_base } else { 1.0 };
+            let scale = if old_base > 0.0 {
+                base_dmg / old_base
+            } else {
+                1.0
+            };
             if scale != 1.0 {
                 for k in TYPES {
                     if !valid_damage_field(e.get(k)) {
@@ -1256,13 +1267,7 @@ pub fn current_arcane(
     }
     let max_stacks_a = get_num(a, "maxStacks");
     let dur_a = get_num(a, "durationS");
-    let val = |v: Value| -> Value {
-        if v.is_null() {
-            Value::from(0.0)
-        } else {
-            v
-        }
-    };
+    let val = |v: Value| -> Value { if v.is_null() { Value::from(0.0) } else { v } };
     let _ = val;
     let out = match kind {
         "utility" => json!({"name": name, "kind": "utility", "note": note}),
@@ -1498,7 +1503,11 @@ pub fn is_adversary_weapon(name: &str) -> bool {
         }
         // `\s+\S`: consume at least one whitespace, then require a non-whitespace char.
         let rest2 = rest.trim_start_matches(char::is_whitespace);
-        rest2.chars().next().map(|c| !c.is_whitespace()).unwrap_or(false)
+        rest2
+            .chars()
+            .next()
+            .map(|c| !c.is_whitespace())
+            .unwrap_or(false)
     };
     has_prefix("Kuva") || has_prefix("Tenet") || has_prefix("Coda") || has_prefix("Dual Coda")
 }
@@ -1707,17 +1716,7 @@ pub fn finish(
     no_procs.tau_active = false;
     let ev_none = engage(&no_procs, &ctx.enemy, &env);
     let ev_no_arc = if ctx.opts.arcane.is_some() {
-        Some(
-            evaluate_build(
-                &ctx.base,
-                chosen,
-                &ctx.enemy,
-                &env,
-                &ctx.goal,
-                &stock_opts,
-            )
-            .ev,
-        )
+        Some(evaluate_build(&ctx.base, chosen, &ctx.enemy, &env, &ctx.goal, &stock_opts).ev)
     } else {
         None
     };
@@ -1784,7 +1783,13 @@ pub fn analyze(
     let deterministic = engage_discrete(&result.built.cfg, &result.enemy, &det_env);
     let runs = runs.unwrap_or(if t >= 120.0 { 60 } else { 120 });
     let mc_env = json!({"T": t, "shieldMech": result.shield_mech});
-    let monte_carlo = fight_sim(&result.built.cfg, &result.enemy, &mc_env, runs, seed.unwrap_or(1));
+    let monte_carlo = fight_sim(
+        &result.built.cfg,
+        &result.enemy,
+        &mc_env,
+        runs,
+        seed.unwrap_or(1),
+    );
     BuildAnalysis {
         analytic,
         deterministic,
@@ -1940,10 +1945,7 @@ impl<'a> Optimizer<'a> {
                     continue;
                 }
                 for cand in &pool {
-                    if st
-                        .mods
-                        .iter()
-                        .any(|x| mod_name(x) == mod_name(cand))
+                    if st.mods.iter().any(|x| mod_name(x) == mod_name(cand))
                         || conflicts(cand, &st.mods)
                     {
                         continue;
@@ -1982,10 +1984,7 @@ impl<'a> Optimizer<'a> {
                 let ignore_name = mod_name(&chosen[i]).to_string();
                 let pool = self.lib_pool.clone();
                 for cand in &pool {
-                    if chosen
-                        .iter()
-                        .any(|x| mod_name(x) == mod_name(cand))
-                    {
+                    if chosen.iter().any(|x| mod_name(x) == mod_name(cand)) {
                         continue;
                     }
                     if conflicts_ignore(cand, &chosen, Some(&ignore_name)) {
@@ -2096,12 +2095,7 @@ impl<'a> Optimizer<'a> {
 ///
 /// `env` is mutated exactly like the TS reference (`env.T` defaults to `ctx.T || 60`,
 /// `env.shieldMech` defaults to `ctx.shieldMech`). `thorough` mirrors `flags.thorough`.
-pub fn optimize(
-    ctx: &BuildContext,
-    lib: &[Value],
-    env: &mut Value,
-    thorough: bool,
-) -> Vec<Value> {
+pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bool) -> Vec<Value> {
     if !env.is_object() {
         *env = json!({});
     }
@@ -2157,10 +2151,7 @@ pub fn optimize(
         let pool = opt.lib_pool.clone();
         for st in &beam {
             for cand in &pool {
-                if st
-                    .mods
-                    .iter()
-                    .any(|x| mod_name(x) == mod_name(cand))
+                if st.mods.iter().any(|x| mod_name(x) == mod_name(cand))
                     || conflicts(cand, &st.mods)
                 {
                     continue;
@@ -2300,11 +2291,7 @@ pub fn optimize(
     }
     let final_free: Vec<Value> = final_ord
         .into_iter()
-        .filter(|m| {
-            !fixed
-                .iter()
-                .any(|f| mod_name(f) == mod_name(m))
-        })
+        .filter(|m| !fixed.iter().any(|f| mod_name(f) == mod_name(m)))
         .collect();
     let mut out = fixed.to_vec();
     out.extend(final_free);
@@ -2414,8 +2401,7 @@ impl Enumerator {
             while j <= max_j {
                 let ok = {
                     let m = &self.pool[j as usize];
-                    !conflicts(m, &self.chosen)
-                        && !(is_elem_mod(m) && self.ne >= self.max_el)
+                    !conflicts(m, &self.chosen) && !(is_elem_mod(m) && self.ne >= self.max_el)
                 };
                 if ok {
                     let m = self.pool[j as usize].clone();
@@ -2738,11 +2724,7 @@ pub fn cache_key(state: &BuildState) -> String {
     };
     let fields: Vec<String> = vec![
         riven_key(state),
-        state
-            .w
-            .as_ref()
-            .map(|w| w.key.clone())
-            .unwrap_or_default(),
+        state.w.as_ref().map(|w| w.key.clone()).unwrap_or_default(),
         state.idx.to_string(),
         state.goal.clone(),
         js_num_str(state.t),
@@ -2794,12 +2776,7 @@ fn add_pct(p: &mut Vec<String>, v: f64, label: &str) {
 }
 
 /// Web `fxText(m, melee, kinboundActive, sacrificialActive)`.
-pub fn fx_text(
-    m: &Value,
-    melee: bool,
-    kinbound_active: bool,
-    sacrificial_active: bool,
-) -> String {
+pub fn fx_text(m: &Value, melee: bool, kinbound_active: bool, sacrificial_active: bool) -> String {
     let mut p: Vec<String> = Vec::new();
     let set = get_str(m, "set").unwrap_or("");
     let kin2 = kinbound_active && set == "Kinbound";
@@ -2814,7 +2791,11 @@ pub fn fx_text(
         jfield_num(m, "fdmg")
     };
     let dmg = jfield_num(m, "dmg");
-    add_pct(&mut p, if dmg != 0.0 { dmg * scale } else { 0.0 }, "base damage");
+    add_pct(
+        &mut p,
+        if dmg != 0.0 { dmg * scale } else { 0.0 },
+        "base damage",
+    );
     let elem = jfield_num(m, "elem");
     if elem != 0.0 {
         let el = get_str(m, "element").unwrap_or("Elemental");
@@ -2836,11 +2817,19 @@ pub fn fx_text(
         "direct damage per unique status type",
     );
     let cc = jfield_num(m, "cc");
-    add_pct(&mut p, if cc != 0.0 { cc * scale } else { 0.0 }, "critical chance");
+    add_pct(
+        &mut p,
+        if cc != 0.0 { cc * scale } else { 0.0 },
+        "critical chance",
+    );
     add_pct(&mut p, jfield_num(m, "cd"), "critical damage");
     add_pct(&mut p, jfield_num(m, "sc"), "status chance");
     let sdmg = jfield_num(m, "sdmg");
-    let sd = if sdmg != 0.0 { sdmg } else { jfield_num(m, "statusDamage") };
+    let sd = if sdmg != 0.0 {
+        sdmg
+    } else {
+        jfield_num(m, "statusDamage")
+    };
     add_pct(&mut p, sd, "status damage");
     add_pct(&mut p, jfield_num(m, "dur"), "status duration");
     add_pct(&mut p, jfield_num(m, "ms"), "multishot");

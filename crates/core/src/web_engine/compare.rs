@@ -6,18 +6,18 @@
 //! compared with paired Monte Carlo studies on common seeds, and a winner is declared only when
 //! the 95% CI of the paired difference excludes zero.
 
+use crate::web_engine::WebCatalog;
 use crate::web_engine::combat::run_fight_sim;
 use crate::web_engine::marginal::{
-    run_marginal_study_with, steady_summary, MarginalEstimate, MarginalProgress, MarginalRunOutput,
-    MarginalStudyOptions, MarginalVariant, SteadySummary,
+    MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
+    SteadySummary, run_marginal_study_with, steady_summary,
 };
 use crate::web_engine::model::{
-    context, evaluate_build, finish, optimize, rv_num, BuildResult, BuildState, RivenState,
-    WebWeapon, RV_FIELDS,
+    BuildResult, BuildState, RV_FIELDS, RivenState, WebWeapon, context, evaluate_build, finish,
+    optimize, rv_num,
 };
 use crate::web_engine::precision::horizon_for_rate;
-use crate::web_engine::WebCatalog;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,7 +262,11 @@ pub fn compare_rivens(
 
     let horizon = horizon_for_rate(res_a.built.ev.rate.min(res_b.built.ev.rate));
     let eval_env = json!({"T": horizon, "shieldMech": base.shield_mech});
-    let goal = if base.goal.is_empty() { "dps" } else { base.goal.as_str() };
+    let goal = if base.goal.is_empty() {
+        "dps"
+    } else {
+        base.goal.as_str()
+    };
 
     let chosen_a_no_riven: Vec<Value> = chosen_a
         .iter()
@@ -316,8 +320,8 @@ pub fn compare_rivens(
         rel_tol: None,
     };
     let mut full_a: Vec<Option<f64>> = Vec::new();
-    let study_a = study_full(&opts_a, &mut full_a)
-        .ok_or_else(|| "Marginal study A cancelled".to_string())?;
+    let study_a =
+        study_full(&opts_a, &mut full_a).ok_or_else(|| "Marginal study A cancelled".to_string())?;
 
     let opts_b = MarginalStudyOptions {
         full_cfg: &res_b.built.cfg,
@@ -343,8 +347,8 @@ pub fn compare_rivens(
         rel_tol: None,
     };
     let mut full_b: Vec<Option<f64>> = Vec::new();
-    let study_b = study_full(&opts_b, &mut full_b)
-        .ok_or_else(|| "Marginal study B cancelled".to_string())?;
+    let study_b =
+        study_full(&opts_b, &mut full_b).ok_or_else(|| "Marginal study B cancelled".to_string())?;
 
     let pool = crate::web_engine::sim::get_num(&res_a.enemy, "pool");
     let enemy_name = crate::web_engine::sim::get_str(&res_a.enemy, "name")

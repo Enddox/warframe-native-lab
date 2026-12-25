@@ -206,13 +206,7 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
         env.insert("warmupKills".to_string(), Value::from(warmup));
         env.insert("trace".to_string(), Value::Bool(false));
         let env = Value::Object(env);
-        let sim = run_fight_sim(
-            &cands[i].cfg,
-            o.enemy,
-            &env,
-            b,
-            run_seed(seed, st[i].runs),
-        );
+        let sim = run_fight_sim(&cands[i].cfg, o.enemy, &env, b, run_seed(seed, st[i].runs));
         st[i].runs += b;
         st[i].samples.extend_from_slice(&sim.steady_samples);
     };
@@ -222,10 +216,7 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
     }
 
     for _guard in 0..64 {
-        let stats: Vec<McStats> = st
-            .iter()
-            .map(|s| stats_of(&s.samples, s.runs))
-            .collect();
+        let stats: Vec<McStats> = st.iter().map(|s| stats_of(&s.samples, s.runs)).collect();
         let mut finite_idx: Vec<usize> = stats
             .iter()
             .enumerate()
@@ -254,7 +245,13 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
                 continue;
             }
             let s = stats[i];
-            let se_or_inf = |v: f64| if v == 0.0 || v.is_nan() { f64::INFINITY } else { v };
+            let se_or_inf = |v: f64| {
+                if v == 0.0 || v.is_nan() {
+                    f64::INFINITY
+                } else {
+                    v
+                }
+            };
             let bse = se_or_inf(bs.se);
             let sse = se_or_inf(s.se);
             let threshold = z * (bse * bse + sse * sse).sqrt();

@@ -15,35 +15,35 @@ pub mod model;
 pub mod precision;
 pub mod sim;
 
+pub use buff_report::{BuffObserved, BuffReportRow, dynamic_buff_report};
 pub use combat::{
     BuffExt, DiscreteResult, FightSimResult, ReloadEvent, Rng, Trace, TraceDamage, TraceSummary,
     discrete_once, discrete_sustained, engage_discrete, engage_discrete_once, fight_sim,
     run_fight_sim,
 };
+pub use compare::{
+    CompareResult, CompareVerdict, WinnerKind, compare_rivens, empty_compare_riven,
+    riven_has_stats, verdict_of,
+};
 pub use fight::{
     EngageResult, LayerParts, Layers, engage, engage_once, layer_rate_parts, layer_rates,
     state_at as fight_state_at,
 };
-pub use buff_report::{dynamic_buff_report, BuffObserved, BuffReportRow};
-pub use compare::{
-    compare_rivens, empty_compare_riven, riven_has_stats, verdict_of, CompareResult, CompareVerdict,
-    WinnerKind,
-};
 pub use marginal::{
-    marginal_tolerance, paired_gain, run_marginal_study, run_marginal_study_with, steady_summary,
     MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
-    PairedGain, SteadySummary,
+    PairedGain, SteadySummary, marginal_tolerance, paired_gain, run_marginal_study,
+    run_marginal_study_with, steady_summary,
 };
 pub use model::{
-    analyze, apply_incarnon, cache_key, conflicts, context, current_arcane, current_enemy, elem_count,
-    finish, forced_mod_choices, forced_mod_options, fx_text, optimize,
-    optimize_default, riven_mod, run_exhaustive, run_exhaustive_with, set_summary, without,
     BuildAnalysis, BuildContext, BuildOpts, BuildResult, BuildState, EnemyConfig, ExhaustiveInfo,
-    ExhaustiveProgress, RivenState, WebWeapon,
+    ExhaustiveProgress, RivenState, WebWeapon, analyze, apply_incarnon, cache_key, conflicts,
+    context, current_arcane, current_enemy, elem_count, finish, forced_mod_choices,
+    forced_mod_options, fx_text, optimize, optimize_default, riven_mod, run_exhaustive,
+    run_exhaustive_with, set_summary, without,
 };
 pub use precision::{
-    horizon_for_rate, horizon_for_rate_with, race_monte_carlo, McCandidate, McRaceOptions, McResult,
-    McStats,
+    McCandidate, McRaceOptions, McResult, McStats, horizon_for_rate, horizon_for_rate_with,
+    race_monte_carlo,
 };
 pub use sim::{
     Config, EvalResult, PreparedBase, configure, evaluate, orderings, prepare, profile, rates_at,

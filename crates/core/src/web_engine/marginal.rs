@@ -10,7 +10,7 @@
 //! while `run_marginal_study_with` accepts a custom runner/callbacks (used by tests and the UI to
 //! receive progress, full-build samples and cancellation).
 
-use crate::web_engine::combat::{run_fight_sim, BuffExt, FightSimResult};
+use crate::web_engine::combat::{BuffExt, FightSimResult, run_fight_sim};
 use crate::web_engine::sim::Config;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -112,7 +112,12 @@ pub struct MarginalStudyOptions<'a> {
 }
 
 impl<'a> MarginalStudyOptions<'a> {
-    pub fn new(full_cfg: &'a Config, enemy: &'a Value, t: f64, variants: Vec<MarginalVariant>) -> Self {
+    pub fn new(
+        full_cfg: &'a Config,
+        enemy: &'a Value,
+        t: f64,
+        variants: Vec<MarginalVariant>,
+    ) -> Self {
         Self {
             full_cfg,
             enemy,
@@ -297,14 +302,16 @@ where
     let variants = &o.variants;
     let mut estimates: BTreeMap<String, MarginalEstimate> = BTreeMap::new();
     if variants.is_empty() {
-        on_progress(&estimates, MarginalProgress { full_runs: 0, done: true });
+        on_progress(
+            &estimates,
+            MarginalProgress {
+                full_runs: 0,
+                done: true,
+            },
+        );
         return Some(estimates);
     }
-    let max_runs = o
-        .max_runs
-        .unwrap_or(192.0)
-        .floor()
-        .max(1.0) as usize;
+    let max_runs = o.max_runs.unwrap_or(192.0).floor().max(1.0) as usize;
     let initial = o
         .initial_runs
         .unwrap_or(48.0)
@@ -352,13 +359,7 @@ where
             let samples = variant_samples.get_mut(&v.key).expect("variant samples");
             let need = target.min(max_runs).saturating_sub(samples.len());
             if need > 0 {
-                let sim = runner(
-                    &v.cfg,
-                    o.enemy,
-                    &env,
-                    need,
-                    seed_for(seed0, samples.len()),
-                );
+                let sim = runner(&v.cfg, o.enemy, &env, need, seed_for(seed0, samples.len()));
                 samples.extend(sim.per_run_of());
                 if is_cancelled() {
                     return None;
@@ -371,7 +372,10 @@ where
             };
             let converged = pg.ci.is_some() && pg.gain.is_some() && pg.ci.unwrap() <= tol;
             let at_max = pg.runs >= max_runs;
-            estimates.insert(v.key.clone(), MarginalEstimate::from_paired(pg, converged, at_max));
+            estimates.insert(
+                v.key.clone(),
+                MarginalEstimate::from_paired(pg, converged, at_max),
+            );
             if converged || at_max {
                 active.remove(&v.key);
             }
@@ -394,7 +398,9 @@ where
 
 /// Convenience: exact `runMarginalStudy` using the real shot-by-shot `fightSim` runner and no
 /// callbacks (desktop synchronous execution).
-pub fn run_marginal_study(o: &MarginalStudyOptions<'_>) -> Option<BTreeMap<String, MarginalEstimate>> {
+pub fn run_marginal_study(
+    o: &MarginalStudyOptions<'_>,
+) -> Option<BTreeMap<String, MarginalEstimate>> {
     run_marginal_study_with(
         o,
         |cfg, enemy, env, runs, seed| {

@@ -2,31 +2,29 @@
 //! precision ranking, marginal paired studies, verdict/compare helpers, Incarnon/arcane/forced mod
 //! model helpers, dynamic buff report and the precision-first optimizer (Skana + Pressure Point).
 
-use serde_json::{json, Value};
-use warframe_core::web_engine::buff_report::dynamic_buff_report;
-use warframe_core::web_engine::combat::{fight_sim, run_fight_sim};
-use warframe_core::web_engine::compare::{
-    empty_compare_riven, riven_has_stats, verdict_of, WinnerKind,
-};
-use warframe_core::web_engine::marginal::{
-    marginal_tolerance, paired_gain, run_marginal_study, run_marginal_study_with, steady_summary,
-    MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
-};
-use warframe_core::web_engine::model::{
-    analyze, apply_incarnon, binom, conflicts, context, current_arcane, elem_count, finish,
-    forced_mod_options, fx_text, optimize, riven_mod, run_exhaustive, BuildState, Enumerator,
-    RivenState, Budget,
-};
-use warframe_core::web_engine::precision::{
-    horizon_for_rate, race_monte_carlo, McCandidate, McRaceOptions,
-};
-use warframe_core::web_engine::sim::{
-    configure, Config, PreparedBase,
-};
-use warframe_core::web_engine::WebCatalog;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use warframe_core::web_engine::WebCatalog;
+use warframe_core::web_engine::buff_report::dynamic_buff_report;
+use warframe_core::web_engine::combat::{fight_sim, run_fight_sim};
+use warframe_core::web_engine::compare::{
+    WinnerKind, empty_compare_riven, riven_has_stats, verdict_of,
+};
+use warframe_core::web_engine::marginal::{
+    MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
+    marginal_tolerance, paired_gain, run_marginal_study, run_marginal_study_with, steady_summary,
+};
+use warframe_core::web_engine::model::{
+    Budget, BuildState, Enumerator, RivenState, analyze, apply_incarnon, binom, conflicts, context,
+    current_arcane, elem_count, finish, forced_mod_options, fx_text, optimize, riven_mod,
+    run_exhaustive,
+};
+use warframe_core::web_engine::precision::{
+    McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
+};
+use warframe_core::web_engine::sim::{Config, PreparedBase, configure};
 
 fn close_to(a: f64, b: f64, digits: i32) -> bool {
     if !a.is_finite() || !b.is_finite() {
@@ -101,7 +99,13 @@ fn precision_horizon_for_rate() {
 fn precision_exposes_steady_state_samples_after_warmup_kills() {
     let cfg = cfg_for(100.0);
     let e = enemy_health(250.0);
-    let sim = fight_sim(&cfg, &e, &json!({"T": 60, "warmupKills": 5, "trace": false}), 4, 7);
+    let sim = fight_sim(
+        &cfg,
+        &e,
+        &json!({"T": 60, "warmupKills": 5, "trace": false}),
+        4,
+        7,
+    );
     assert_eq!(sim.steady_samples.len(), 4);
     assert_eq!(sim.runs, 4);
     assert!(sim.trace.is_none());
@@ -121,9 +125,21 @@ fn precision_races_faster_configs_first() {
     let mid = cfg_for(60.0);
     let slow = cfg_for(20.0);
     let cands = vec![
-        McCandidate { id: 0, cfg: slow, t: Some(60.0) },
-        McCandidate { id: 1, cfg: fast, t: Some(60.0) },
-        McCandidate { id: 2, cfg: mid, t: Some(60.0) },
+        McCandidate {
+            id: 0,
+            cfg: slow,
+            t: Some(60.0),
+        },
+        McCandidate {
+            id: 1,
+            cfg: fast,
+            t: Some(60.0),
+        },
+        McCandidate {
+            id: 2,
+            cfg: mid,
+            t: Some(60.0),
+        },
     ];
     let opts = McRaceOptions {
         enemy: &e,
@@ -164,8 +180,16 @@ fn precision_stops_early_for_identical_candidates() {
     let e = enemy_health(150.0);
     let cfg = cfg_for(100.0);
     let cands = vec![
-        McCandidate { id: 0, cfg: cfg.clone(), t: Some(60.0) },
-        McCandidate { id: 1, cfg, t: Some(60.0) },
+        McCandidate {
+            id: 0,
+            cfg: cfg.clone(),
+            t: Some(60.0),
+        },
+        McCandidate {
+            id: 1,
+            cfg,
+            t: Some(60.0),
+        },
     ];
     let opts = McRaceOptions {
         enemy: &e,
@@ -189,7 +213,11 @@ fn precision_stops_early_for_identical_candidates() {
 #[test]
 fn precision_respects_run_cap_and_reports_finite_rates() {
     let e = enemy_health(150.0);
-    let cands = vec![McCandidate { id: 0, cfg: cfg_for(100.0), t: Some(60.0) }];
+    let cands = vec![McCandidate {
+        id: 0,
+        cfg: cfg_for(100.0),
+        t: Some(60.0),
+    }];
     let opts = McRaceOptions {
         enemy: &e,
         env: None,
@@ -210,8 +238,13 @@ fn precision_respects_run_cap_and_reports_finite_rates() {
 
 /* ---------- marginal.test.ts ---------- */
 
-fn est(gain: Option<f64>, ci: Option<f64>, extra: Option<(usize, usize, usize)>) -> MarginalEstimate {
-    let (valid, missing_full, missing_variant) = extra.unwrap_or((if gain.is_none() { 0 } else { 48 }, 0, 0));
+fn est(
+    gain: Option<f64>,
+    ci: Option<f64>,
+    extra: Option<(usize, usize, usize)>,
+) -> MarginalEstimate {
+    let (valid, missing_full, missing_variant) =
+        extra.unwrap_or((if gain.is_none() { 0 } else { 48 }, 0, 0));
     MarginalEstimate {
         gain,
         ci,
@@ -240,10 +273,19 @@ fn marginal_paired_gain_mean_ci_and_missing_runs() {
         &[Some(1.0), Some(0.0), Some(1.0), Some(1.0)],
         &[Some(2.0), Some(2.0), None, Some(3.0)],
     );
-    assert_eq!((g2.runs, g2.valid, g2.missing_full, g2.missing_variant), (4, 2, 1, 1));
+    assert_eq!(
+        (g2.runs, g2.valid, g2.missing_full, g2.missing_variant),
+        (4, 2, 1, 1)
+    );
     let none = paired_gain(&[None, Some(1.0)], &[Some(1.0), None]);
     assert_eq!(
-        (none.gain, none.ci, none.valid, none.missing_full, none.missing_variant),
+        (
+            none.gain,
+            none.ci,
+            none.valid,
+            none.missing_full,
+            none.missing_variant
+        ),
         (None, None, 0, 1, 1)
     );
 }
@@ -280,7 +322,10 @@ fn marginal_stops_after_initial_batch_when_ci_meets_tolerance() {
         full_cfg: &full,
         enemy: &enemy_health(100.0),
         env: None,
-        variants: vec![MarginalVariant { key: "mod".into(), cfg: without }],
+        variants: vec![MarginalVariant {
+            key: "mod".into(),
+            cfg: without,
+        }],
         t: 60.0,
         warmup_kills: None,
         initial_runs: Some(4.0),
@@ -319,7 +364,10 @@ fn marginal_stops_after_initial_batch_when_ci_meets_tolerance() {
     assert!(*yields.borrow() > 0);
     assert_eq!(
         &*progress.borrow(),
-        &[MarginalProgress { full_runs: 4, done: true }]
+        &[MarginalProgress {
+            full_runs: 4,
+            done: true
+        }]
     );
 }
 
@@ -334,7 +382,10 @@ fn marginal_batches_with_shared_seed_offsets_until_max() {
         full_cfg: &full,
         enemy: &enemy_health(100.0),
         env: None,
-        variants: vec![MarginalVariant { key: "mod".into(), cfg: without }],
+        variants: vec![MarginalVariant {
+            key: "mod".into(),
+            cfg: without,
+        }],
         t: 90.0,
         warmup_kills: Some(3.0),
         initial_runs: Some(4.0),
@@ -416,8 +467,14 @@ fn marginal_stops_variant_while_other_keeps_refining() {
         enemy: &enemy_health(100.0),
         env: None,
         variants: vec![
-            MarginalVariant { key: "steady".into(), cfg: steady },
-            MarginalVariant { key: "noisy".into(), cfg: noisy },
+            MarginalVariant {
+                key: "steady".into(),
+                cfg: steady,
+            },
+            MarginalVariant {
+                key: "noisy".into(),
+                cfg: noisy,
+            },
         ],
         t: 60.0,
         warmup_kills: None,
@@ -483,7 +540,10 @@ fn marginal_honours_cancellation() {
         full_cfg: &full,
         enemy: &enemy_health(100.0),
         env: None,
-        variants: vec![MarginalVariant { key: "mod".into(), cfg: without }],
+        variants: vec![MarginalVariant {
+            key: "mod".into(),
+            cfg: without,
+        }],
         t: 60.0,
         warmup_kills: None,
         initial_runs: Some(4.0),
@@ -538,7 +598,10 @@ fn marginal_summarizes_dps_and_exposes_full_samples() {
     assert!(close_to(sum.dps.unwrap(), 30.0, 12));
     assert!(close_to(sum.kpm.unwrap(), 20.0, 12));
     let empty = steady_summary(&[None, None], 90.0);
-    assert_eq!((empty.valid, empty.ttk, empty.dps, empty.kpm), (0, None, None, None));
+    assert_eq!(
+        (empty.valid, empty.ttk, empty.dps, empty.kpm),
+        (0, None, None, None)
+    );
 
     let full = marker_cfg(1.0);
     let variant = marker_cfg(2.0);
@@ -548,7 +611,10 @@ fn marginal_summarizes_dps_and_exposes_full_samples() {
         full_cfg: &full,
         enemy: &enemy_health(100.0),
         env: None,
-        variants: vec![MarginalVariant { key: "mod".into(), cfg: variant }],
+        variants: vec![MarginalVariant {
+            key: "mod".into(),
+            cfg: variant,
+        }],
         t: 60.0,
         warmup_kills: None,
         initial_runs: Some(4.0),
@@ -590,30 +656,40 @@ fn marginal_summarizes_dps_and_exposes_full_samples() {
     };
     assert!(res.is_some());
     assert_eq!(*full_calls.borrow(), 3);
-    assert_eq!(
-        &*captured.borrow(),
-        &[Some(2.0); 8]
-    );
+    assert_eq!(&*captured.borrow(), &[Some(2.0); 8]);
 }
 
 #[test]
 fn marginal_real_engine_positive_gain_for_damage_mod() {
-    let b = synth_base(
-        &[("B0", 10.0), ("rate0", 4.0)],
-        false,
-        true,
-    );
+    let b = synth_base(&[("B0", 10.0), ("rate0", 4.0)], false, true);
     let plain = configure(&b, &[], &json!({}));
-    let boosted = configure(&b, &[json!({"name": "Damage test", "dmg": 1.0})], &json!({}));
+    let boosted = configure(
+        &b,
+        &[json!({"name": "Damage test", "dmg": 1.0})],
+        &json!({}),
+    );
     let enemy = enemy_health(100.0);
-    let sim = run_fight_sim(&boosted, &enemy, &json!({"T": 12, "warmupKills": 1, "trace": false}), 4, 3);
+    let sim = run_fight_sim(
+        &boosted,
+        &enemy,
+        &json!({"T": 12, "warmupKills": 1, "trace": false}),
+        4,
+        3,
+    );
     assert_eq!(sim.steady_per_run.len(), 4);
-    assert!(sim.steady_per_run.iter().all(|x| x.map(|v| v.is_finite()).unwrap_or(false)));
+    assert!(
+        sim.steady_per_run
+            .iter()
+            .all(|x| x.map(|v| v.is_finite()).unwrap_or(false))
+    );
     let opts = MarginalStudyOptions {
         full_cfg: &boosted,
         enemy: &enemy,
         env: None,
-        variants: vec![MarginalVariant { key: "damage".into(), cfg: plain }],
+        variants: vec![MarginalVariant {
+            key: "damage".into(),
+            cfg: plain,
+        }],
         t: 12.0,
         warmup_kills: Some(1.0),
         initial_runs: Some(4.0),
@@ -660,7 +736,11 @@ fn compare_verdict_declares_a_winner_only_when_ci_excludes_zero() {
         WinnerKind::Tie
     );
     assert_eq!(
-        verdict_of(Some(&est(Some(0.0), Some(0.0), None)), Some(&est(Some(0.0), Some(0.0), None))).winner,
+        verdict_of(
+            Some(&est(Some(0.0), Some(0.0), None)),
+            Some(&est(Some(0.0), Some(0.0), None))
+        )
+        .winner,
         WinnerKind::Tie
     );
     assert_eq!(
@@ -672,7 +752,10 @@ fn compare_verdict_declares_a_winner_only_when_ci_excludes_zero() {
         WinnerKind::Tie
     );
 
-    assert_eq!(verdict_of(None, Some(&est(Some(15.0), Some(1.0), None))).winner, WinnerKind::B);
+    assert_eq!(
+        verdict_of(None, Some(&est(Some(15.0), Some(1.0), None))).winner,
+        WinnerKind::B
+    );
     assert_eq!(
         verdict_of(Some(&est(None, None, Some((0, 0, 3)))), None).winner,
         WinnerKind::A
@@ -709,7 +792,8 @@ fn compare_riven_has_stats_and_empty_compare_riven() {
 /* ---------- model.test.ts (Incarnon, arcanes, forced mods) ---------- */
 
 fn mod_by_name(cat: &WebCatalog, name: &str) -> Value {
-    cat.mod_by_name(name).unwrap_or_else(|| panic!("missing mod {name}"))
+    cat.mod_by_name(name)
+        .unwrap_or_else(|| panic!("missing mod {name}"))
 }
 
 #[test]
@@ -722,52 +806,131 @@ fn incarnon_strun_wraith_evo2_multishot_and_evo3_4() {
     assert_eq!(r.0.get("Multishot").and_then(Value::as_str), Some("10"));
     assert_eq!(r.0.get("TotalDamage").and_then(Value::as_str), Some("640"));
     assert_eq!(r.0.get("Impact").and_then(Value::as_str), Some("41.6"));
-    assert_eq!(r.0.get("Puncture").and_then(Value::as_str), Some("9.600000000000001"));
+    assert_eq!(
+        r.0.get("Puncture").and_then(Value::as_str),
+        Some("9.600000000000001")
+    );
     assert_eq!(r.0.get("Slash").and_then(Value::as_str), Some("12.8"));
     let sum: f64 = warframe_core::web_engine::sim::TYPES
         .iter()
-        .map(|k| r.0.get(*k).and_then(Value::as_str).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0))
+        .map(|k| {
+            r.0.get(*k)
+                .and_then(Value::as_str)
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        })
         .sum();
     assert!(close_to(sum, 64.0, 9));
-    assert_eq!(r.0.get("AvgShotDmg").and_then(Value::as_str), Some("778.24"));
+    assert_eq!(
+        r.0.get("AvgShotDmg").and_then(Value::as_str),
+        Some("778.24")
+    );
 
     let blazing = apply_incarnon(&cat, &w, &w.entries[0], [1, -1, -1]);
-    assert_eq!(blazing.0.get("Multishot").and_then(Value::as_str), Some("10.25"));
-    assert_eq!(blazing.0.get("TotalDamage").and_then(Value::as_str), Some("656"));
+    assert_eq!(
+        blazing.0.get("Multishot").and_then(Value::as_str),
+        Some("10.25")
+    );
+    assert_eq!(
+        blazing.0.get("TotalDamage").and_then(Value::as_str),
+        Some("656")
+    );
     let inc = apply_incarnon(&cat, &w, &w.entries[1], [1, -1, -1]);
     assert_eq!(inc.0.get("BaseDamage").and_then(Value::as_str), Some("124"));
     assert_eq!(inc.0.get("Multishot").and_then(Value::as_str), Some("1.25"));
-    assert_eq!(inc.0.get("TotalDamage").and_then(Value::as_str), Some("155"));
+    assert_eq!(
+        inc.0.get("TotalDamage").and_then(Value::as_str),
+        Some("155")
+    );
     let aoe = apply_incarnon(&cat, &w, &w.entries[2], [1, -1, -1]);
     assert_eq!(aoe.0.get("BaseDamage").and_then(Value::as_str), Some("200"));
     assert_eq!(aoe.0.get("Multishot").and_then(Value::as_str), Some("1"));
 
     let rel = apply_incarnon(&cat, &w, &w.entries[0], [-1, 0, 1]);
     assert_eq!(rel.1, 0.6);
-    let cc: f64 = rel.0.get("CritChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let cc: f64 = rel
+        .0
+        .get("CritChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(cc, 0.30, 12));
     let inc_comm = apply_incarnon(&cat, &w, &w.entries[1], [-1, -1, 1]);
-    let inc_cc: f64 = inc_comm.0.get("CritChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let inc_cc: f64 = inc_comm
+        .0
+        .get("CritChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(inc_cc, 0.68, 12));
     let eb = apply_incarnon(&cat, &w, &w.entries[0], [-1, -1, 0]);
-    let sc: f64 = eb.0.get("StatusChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let sc: f64 =
+        eb.0.get("StatusChance")
+            .and_then(Value::as_str)
+            .unwrap()
+            .parse()
+            .unwrap();
     assert!(close_to(sc, 0.22, 12));
     let inc_eb = apply_incarnon(&cat, &w, &w.entries[1], [-1, -1, 0]);
-    let inc_sc: f64 = inc_eb.0.get("StatusChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let inc_sc: f64 = inc_eb
+        .0
+        .get("StatusChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(inc_sc, 1.44, 12));
     let edge = apply_incarnon(&cat, &w, &w.entries[0], [-1, -1, 2]);
-    let edge_cc: f64 = edge.0.get("CritChance").and_then(Value::as_str).unwrap().parse().unwrap();
-    let edge_sc: f64 = edge.0.get("StatusChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let edge_cc: f64 = edge
+        .0
+        .get("CritChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let edge_sc: f64 = edge
+        .0
+        .get("StatusChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(edge_cc, 0.22, 12));
     assert!(close_to(edge_sc, 0.168, 12));
     let inc_edge = apply_incarnon(&cat, &w, &w.entries[1], [-1, -1, 2]);
-    let ie_cc: f64 = inc_edge.0.get("CritChance").and_then(Value::as_str).unwrap().parse().unwrap();
-    let ie_sc: f64 = inc_edge.0.get("StatusChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let ie_cc: f64 = inc_edge
+        .0
+        .get("CritChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ie_sc: f64 = inc_edge
+        .0
+        .get("StatusChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(ie_cc, 0.60, 12));
     assert!(close_to(ie_sc, 0.92, 12));
     let aoe_edge = apply_incarnon(&cat, &w, &w.entries[2], [-1, -1, 2]);
-    let ae_cc: f64 = aoe_edge.0.get("CritChance").and_then(Value::as_str).unwrap().parse().unwrap();
-    let ae_sc: f64 = aoe_edge.0.get("StatusChance").and_then(Value::as_str).unwrap().parse().unwrap();
+    let ae_cc: f64 = aoe_edge
+        .0
+        .get("CritChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ae_sc: f64 = aoe_edge
+        .0
+        .get("StatusChance")
+        .and_then(Value::as_str)
+        .unwrap()
+        .parse()
+        .unwrap();
     assert!(close_to(ae_cc, 0.60, 12));
     assert!(close_to(ae_sc, 0.92, 12));
     assert_eq!(apply_incarnon(&cat, &w, &w.entries[1], [-1, 0, -1]).1, 0.0);
@@ -785,7 +948,10 @@ fn current_arcane_maps_rank_fields() {
     assert_eq!(en.get("bonus").and_then(Value::as_f64), Some(0.1));
     assert_eq!(en.get("reset").and_then(Value::as_f64), Some(6.0));
     let flare = current_arcane(&cat, &lex, "Cascadia Flare", &st).unwrap();
-    assert_eq!(flare.get("kind").and_then(Value::as_str), Some("flareStacks"));
+    assert_eq!(
+        flare.get("kind").and_then(Value::as_str),
+        Some("flareStacks")
+    );
     assert_eq!(flare.get("per").and_then(Value::as_f64), Some(0.12));
     assert_eq!(flare.get("max").and_then(Value::as_f64), Some(40.0));
     assert_eq!(flare.get("dur").and_then(Value::as_f64), Some(10.0));
@@ -807,7 +973,11 @@ fn current_arcane_maps_rank_fields() {
     let mut kin = st.clone();
     kin.kinship_buffs = 5;
     let kin5 = current_arcane(&cat, &lex, "Secondary Kinship", &kin).unwrap();
-    assert!(close_to(kin5.get("bonus").and_then(Value::as_f64).unwrap(), 0.2004 * 5.0, 12));
+    assert!(close_to(
+        kin5.get("bonus").and_then(Value::as_f64).unwrap(),
+        0.2004 * 5.0,
+        12
+    ));
     let auto = warframe_core::web_engine::model::auto_arc_condition_state(&kin);
     assert_eq!(auto.kinship_buffs, 3);
 }
@@ -819,22 +989,45 @@ fn enemy_defaults_and_vesper_passive_and_fx_text() {
     let enemy = warframe_core::web_engine::model::current_enemy(&cat, &state);
     assert_eq!(enemy.get("level").and_then(Value::as_f64), Some(60.0));
     assert_eq!(enemy.get("armor").and_then(Value::as_f64), Some(2700.0));
-    assert!(close_to(enemy.get("dr").and_then(Value::as_f64).unwrap(), 0.9, 12));
+    assert!(close_to(
+        enemy.get("dr").and_then(Value::as_f64).unwrap(),
+        0.9,
+        12
+    ));
 
     let vesper = cat.weapon("Secondary", "Vesper 77").unwrap();
     let st = BuildState::for_weapon(&cat, "Secondary", "Vesper 77", 0).unwrap();
     let ctx = context(&cat, &vesper, st.idx, &st);
-    assert_eq!(ctx.opts.passive.as_ref().and_then(|p| p.get("cd")).and_then(Value::as_f64), Some(0.4));
+    assert_eq!(
+        ctx.opts
+            .passive
+            .as_ref()
+            .and_then(|p| p.get("cd"))
+            .and_then(Value::as_f64),
+        Some(0.4)
+    );
     let tc = mod_by_name(&cat, "Target Cracker");
     let cfg = configure(&ctx.base, &[tc], &ctx.opts.to_json());
     assert!(close_to(cfg.cm, 2.6 * (1.0 + 0.4 + 0.6), 12));
 
     let hs = mod_by_name(&cat, "Kinbound Hornet Strike");
     let gs = mod_by_name(&cat, "Kinbound Gunslinger");
-    assert_eq!(fx_text(&hs, false, false, false), "+220% base damage · ×1.33 damage to Sentient");
-    assert_eq!(fx_text(&gs, false, false, false), "+132% fire rate · ×1.33 damage to Sentient");
-    assert_eq!(fx_text(&hs, false, true, false), "+275% base damage · ×1.70 damage to Sentient");
-    assert_eq!(fx_text(&gs, false, true, false), "+165% fire rate · ×1.70 damage to Sentient");
+    assert_eq!(
+        fx_text(&hs, false, false, false),
+        "+220% base damage · ×1.33 damage to Sentient"
+    );
+    assert_eq!(
+        fx_text(&gs, false, false, false),
+        "+132% fire rate · ×1.33 damage to Sentient"
+    );
+    assert_eq!(
+        fx_text(&hs, false, true, false),
+        "+275% base damage · ×1.70 damage to Sentient"
+    );
+    assert_eq!(
+        fx_text(&gs, false, true, false),
+        "+165% fire rate · ×1.70 damage to Sentient"
+    );
 
     let options = forced_mod_options(&cat, &vesper, &BuildState::default().disabled_mods);
     assert!(options.contains(&"Leaded Gas".to_string()));
@@ -844,7 +1037,8 @@ fn enemy_defaults_and_vesper_passive_and_fx_text() {
 
     let set_mods = vec![
         mod_by_name(&cat, "Vigilante Armaments"),
-        cat.mod_by_name("Vigilante Fervor").expect("Vigilante Fervor"),
+        cat.mod_by_name("Vigilante Fervor")
+            .expect("Vigilante Fervor"),
         mod_by_name(&cat, "Hunter Munitions"),
     ];
     let summary = warframe_core::web_engine::model::set_summary(&cat, &set_mods);
@@ -862,13 +1056,24 @@ fn forced_mods_context_and_riven_helpers() {
     let mut st = BuildState::for_weapon(&cat, "Secondary", "Vesper 77", 0).unwrap();
     st.weak = 50.0;
     let ctx = context(&cat, &vesper, st.idx, &st);
-    assert!(ctx.lib.iter().any(|m| m.get("name").and_then(Value::as_str) == Some("Leaded Gas")));
+    assert!(
+        ctx.lib
+            .iter()
+            .any(|m| m.get("name").and_then(Value::as_str) == Some("Leaded Gas"))
+    );
 
     st.forced_mods = vec!["Pistol Acuity".into()];
     let ctx = context(&cat, &vesper, st.idx, &st);
     assert_eq!(ctx.fixed.len(), 1);
-    assert_eq!(ctx.fixed[0].get("name").and_then(Value::as_str), Some("Pistol Acuity"));
-    assert!(!ctx.lib.iter().any(|m| m.get("name").and_then(Value::as_str) == Some("Pistol Acuity")));
+    assert_eq!(
+        ctx.fixed[0].get("name").and_then(Value::as_str),
+        Some("Pistol Acuity")
+    );
+    assert!(
+        !ctx.lib
+            .iter()
+            .any(|m| m.get("name").and_then(Value::as_str) == Some("Pistol Acuity"))
+    );
 
     // Riven takes one slot and caps forced mods to 7.
     let full = [
@@ -890,14 +1095,25 @@ fn forced_mods_context_and_riven_helpers() {
     st.forced_mods = full.iter().map(|s| s.to_string()).collect();
     let ctx = context(&cat, &vesper, st.idx, &st);
     assert_eq!(ctx.fixed.len(), 8);
-    assert_eq!(ctx.fixed[0].get("name").and_then(Value::as_str), Some("Your Riven"));
+    assert_eq!(
+        ctx.fixed[0].get("name").and_then(Value::as_str),
+        Some("Your Riven")
+    );
     let names: Vec<&str> = ctx.fixed[1..]
         .iter()
         .map(|m| m.get("name").and_then(Value::as_str).unwrap())
         .collect();
     assert_eq!(&names[..], &full[..7]);
-    assert!(!ctx.lib.iter().any(|m| full[..7].contains(&m.get("name").and_then(Value::as_str).unwrap())));
-    assert!(ctx.lib.iter().any(|m| m.get("name").and_then(Value::as_str) == Some(full[7])));
+    assert!(
+        !ctx.lib
+            .iter()
+            .any(|m| full[..7].contains(&m.get("name").and_then(Value::as_str).unwrap()))
+    );
+    assert!(
+        ctx.lib
+            .iter()
+            .any(|m| m.get("name").and_then(Value::as_str) == Some(full[7]))
+    );
 
     let rv = riven_mod(&st.rv).unwrap();
     assert_eq!(rv.get("name").and_then(Value::as_str), Some("Your Riven"));
@@ -909,7 +1125,11 @@ fn forced_mods_context_and_riven_helpers() {
 #[test]
 fn buff_report_galvanized_diffusion_exact_text() {
     let b = synth_base(&[("B0", 100.0), ("ms0", 4.0), ("rate0", 5.0)], false, true);
-    let cfg = configure(&b, &[json!({"name": "Galvanized Diffusion", "ms": 2.3})], &json!({}));
+    let cfg = configure(
+        &b,
+        &[json!({"name": "Galvanized Diffusion", "ms": 2.3})],
+        &json!({}),
+    );
     let e = enemy_health(100.0);
     let sim = fight_sim(&cfg, &e, &json!({"T": 6}), 1, 1);
     let gd = sim.buff_stats.get("gdN").unwrap();
@@ -941,7 +1161,10 @@ fn buff_report_galvanized_shot_cap_and_names() {
         let row = rows.iter().find(|r| r.key == "gsN").unwrap();
         assert_eq!(row.name, name);
         assert_eq!(row.cap, Some(cap));
-        assert_eq!(row.head, format!("0 – {} / {} stacks", expected_max as i32, cap as i32));
+        assert_eq!(
+            row.head,
+            format!("0 – {} / {} stacks", expected_max as i32, cap as i32)
+        );
         assert_eq!(
             row.detail,
             format!(
@@ -964,7 +1187,10 @@ fn buff_report_inactive_buffs_and_enervate() {
         &json!({"arcane": {"name": "Secondary Deadhead", "kind": "killStacks", "per": 1.2, "max": 3, "dur": 24, "weakOnly": true}}),
     );
     let no_kills = fight_sim(&cfg, &enemy_health(1e9), &json!({"T": 2}), 1, 5);
-    assert_eq!(no_kills.buff_stats.get("gdN").map(|b| (b.min, b.max)), Some((0.0, 0.0)));
+    assert_eq!(
+        no_kills.buff_stats.get("gdN").map(|b| (b.min, b.max)),
+        Some((0.0, 0.0))
+    );
     assert!(!no_kills.changed_stats.contains_key("gdN"));
     let rows = dynamic_buff_report(&cfg, Some(&no_kills.buff_stats));
     let gd = rows.iter().find(|r| r.key == "gdN").unwrap();
@@ -994,7 +1220,17 @@ fn buff_report_inactive_buffs_and_enervate() {
 
 #[test]
 fn buff_report_chipflip_binary_and_plated() {
-    let b = synth_base(&[("B0", 10.0), ("ms0", 3.0), ("cc0", 0.2), ("cm0", 2.0), ("rate0", 2.0)], false, true);
+    let b = synth_base(
+        &[
+            ("B0", 10.0),
+            ("ms0", 3.0),
+            ("cc0", 0.2),
+            ("cm0", 2.0),
+            ("rate0", 2.0),
+        ],
+        false,
+        true,
+    );
     let arcane = json!({"name": "Shotgun Chipflip", "kind": "chipflip", "pellets": 3, "critChance": 1.5, "critDamage": 1.5, "dur": 5});
     let plain = configure(&b, &[], &json!({"weakRate": 0.5}));
     let chip = configure(&b, &[], &json!({"weakRate": 0.5, "arcane": arcane}));
@@ -1016,8 +1252,24 @@ fn buff_report_chipflip_binary_and_plated() {
     assert_eq!(tails.detail, "Crit damage 2x – 5x");
     let _ = plain;
 
-    let pb = synth_base(&[("B0", 10.0), ("cc0", 0.2), ("cm0", 2.0), ("ms0", 1.0), ("rate0", 5.0), ("mag0", 5.0), ("reload0", 1.0)], false, true);
-    let cfg = configure(&pb, &[], &json!({"arcane": {"name": "Primary Plated Round", "kind": "platedRound", "dur": 10}}));
+    let pb = synth_base(
+        &[
+            ("B0", 10.0),
+            ("cc0", 0.2),
+            ("cm0", 2.0),
+            ("ms0", 1.0),
+            ("rate0", 5.0),
+            ("mag0", 5.0),
+            ("reload0", 1.0),
+        ],
+        false,
+        true,
+    );
+    let cfg = configure(
+        &pb,
+        &[],
+        &json!({"arcane": {"name": "Primary Plated Round", "kind": "platedRound", "dur": 10}}),
+    );
     let sim_p = fight_sim(&cfg, &enemy_health(1e9), &json!({"T": 3}), 1, 3);
     assert!(close_to(
         sim_p.buff_stats.get("plated").unwrap().max,
@@ -1045,7 +1297,12 @@ fn optimizer_skana_pressure_point_forced_build() {
     let chosen = optimize(&ctx, &ctx.lib, &mut env, false);
     let names: Vec<String> = chosen
         .iter()
-        .map(|m| m.get("name").and_then(Value::as_str).unwrap_or("").to_string())
+        .map(|m| {
+            m.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        })
         .collect();
     assert_eq!(names.len(), 8, "names = {names:?}");
     let unique: std::collections::HashSet<&String> = names.iter().collect();
@@ -1105,9 +1362,21 @@ fn optimizer_skana_pressure_point_forced_build() {
         ("Slash", 1.0467811200000001),
     ] {
         let i = warframe_core::web_engine::sim::ti(ty);
-        assert!(close_to(cfg.lam_t[i], exp, 12), "lamT[{ty}] = {}", cfg.lam_t[i]);
-        assert!(close_to(cfg.lam_nat[i], exp, 12), "lamNat[{ty}] = {}", cfg.lam_nat[i]);
-        assert!(close_to(cfg.lam_extra[i], 0.0, 12), "lamExtra[{ty}] = {}", cfg.lam_extra[i]);
+        assert!(
+            close_to(cfg.lam_t[i], exp, 12),
+            "lamT[{ty}] = {}",
+            cfg.lam_t[i]
+        );
+        assert!(
+            close_to(cfg.lam_nat[i], exp, 12),
+            "lamNat[{ty}] = {}",
+            cfg.lam_nat[i]
+        );
+        assert!(
+            close_to(cfg.lam_extra[i], 0.0, 12),
+            "lamExtra[{ty}] = {}",
+            cfg.lam_extra[i]
+        );
     }
     assert!(close_to(res.ev_none.rate, 0.00793187235235834, 12));
     assert!(close_to(
@@ -1125,7 +1394,12 @@ fn optimizer_skana_pressure_point_forced_build() {
     let again = optimize(&ctx, &ctx.lib, &mut env2, false);
     let mut names2: Vec<String> = again
         .iter()
-        .map(|m| m.get("name").and_then(Value::as_str).unwrap_or("").to_string())
+        .map(|m| {
+            m.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        })
         .collect();
     let mut names_sorted = names.clone();
     names_sorted.sort();

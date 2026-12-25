@@ -5,7 +5,7 @@
 //! displayed stat ranges match what the simulation applies at those stack counts.
 
 use crate::web_engine::combat::BuffExt;
-use crate::web_engine::sim::{get_str, Config};
+use crate::web_engine::sim::{Config, get_str};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -282,7 +282,11 @@ fn push_binary(
             (metric.at)(1.0)
         )
     };
-    let hint = format!("{} Observed across all runs: {}.", mechanics, binary_head(o));
+    let hint = format!(
+        "{} Observed across all runs: {}.",
+        mechanics,
+        binary_head(o)
+    );
     rows.push(BuffReportRow {
         key: key.to_string(),
         name,
@@ -329,7 +333,15 @@ pub fn dynamic_buff_report(
     // --- Galvanized mods (kill stacks / weak-point kills) ---
     if let Some(g) = d.galv_ms {
         let name = name_of(
-            galv_name(cfg, &["Galvanized Chamber", "Galvanized Hell", "Galvanized Diffusion"]).as_deref(),
+            galv_name(
+                cfg,
+                &[
+                    "Galvanized Chamber",
+                    "Galvanized Hell",
+                    "Galvanized Diffusion",
+                ],
+            )
+            .as_deref(),
             "Galvanized multishot",
         );
         let mechanics = if ms_allowed {
@@ -340,7 +352,8 @@ pub fn dynamic_buff_report(
                 fmt_n(g.max)
             )
         } else {
-            "Multishot is locked by another equipped mod, so these stacks add no multishot.".to_string()
+            "Multishot is locked by another equipped mod, so these stacks add no multishot."
+                .to_string()
         };
         let ms_per = d.ms_per_galv;
         push_stacks(
@@ -473,7 +486,11 @@ pub fn dynamic_buff_report(
         let per = a.per;
         let mechanics = format!(
             "On kill{}: +{} base damage per stack (additive with base damage mods), {} s, max {} stacks; stacks decay one at a time.",
-            if a.weak_only { " (weak-point kills only)" } else { "" },
+            if a.weak_only {
+                " (weak-point kills only)"
+            } else {
+                ""
+            },
             pct(per, 0),
             fmt_n(a.dur),
             fmt_n(a.max)
@@ -541,7 +558,9 @@ pub fn dynamic_buff_report(
                 Metric::new("Crit damage", move |n| {
                     format!("{}x", fmt_js(z(cm_static + n * cm0 * per_cd), 2))
                 }),
-                Metric::new("Multishot", move |n| ms_at_fmt(p_base_d, ms0_d, ms_allowed, n * per_ms)),
+                Metric::new("Multishot", move |n| {
+                    ms_at_fmt(p_base_d, ms0_d, ms_allowed, n * per_ms)
+                }),
             ],
             mechanics,
         );
@@ -558,7 +577,9 @@ pub fn dynamic_buff_report(
             pct(per_rl, 1)
         );
         let mut metrics = vec![
-            Metric::new("Multishot", move |n| ms_at_fmt(p_base_d, ms0_d, ms_allowed, n * per_ms)),
+            Metric::new("Multishot", move |n| {
+                ms_at_fmt(p_base_d, ms0_d, ms_allowed, n * per_ms)
+            }),
             Metric::new("Reload speed", move |n| {
                 format!("+{}", pct(z(n * per_rl), 1))
             }),
@@ -567,10 +588,7 @@ pub fn dynamic_buff_report(
             let rb = d.reload_base;
             let rden = d.reload_denom_base;
             metrics.push(Metric::new("Reload time", move |n| {
-                format!(
-                    "{} s",
-                    fmt_js(z(rb / (rden + n * per_rl).max(0.05)), 2)
-                )
+                format!("{} s", fmt_js(z(rb / (rden + n * per_rl).max(0.05)), 2))
             }));
         }
         push_stacks(
@@ -646,7 +664,8 @@ pub fn dynamic_buff_report(
                 key: "plated".to_string(),
                 name,
                 head: "inactive".to_string(),
-                detail: "No effect on this weapon (needs a non-bow, non-battery magazine)".to_string(),
+                detail: "No effect on this weapon (needs a non-bow, non-battery magazine)"
+                    .to_string(),
                 hint: mechanics,
                 observed: raw,
                 cap: Some(0.0),
@@ -710,9 +729,7 @@ pub fn dynamic_buff_report(
             observed,
             "chipHeads",
             format!("{} (Heads)", base_name),
-            Metric::new("Crit chance", move |on| {
-                pct(z(cc_static + on * cc_per), 1)
-            }),
+            Metric::new("Crit chance", move |on| pct(z(cc_static + on * cc_per), 1)),
             format!(
                 "{} Heads: +{} critical chance (additive with critical chance mods).",
                 common,

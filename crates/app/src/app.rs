@@ -176,8 +176,7 @@ impl WarframeApp {
         self.build.result = None;
         self.build.exhaustive_progress = None;
         let Some(cat) = self.web else {
-            self.build.error =
-                Some("El catálogo del motor exacto no está disponible.".to_owned());
+            self.build.error = Some("El catálogo del motor exacto no está disponible.".to_owned());
             return;
         };
         self.build.loading_label = if exhaustive {
@@ -254,8 +253,7 @@ impl WarframeApp {
         self.riven.error = None;
         self.riven.result = None;
         let Some(cat) = self.web else {
-            self.riven.error =
-                Some("El catálogo del motor exacto no está disponible.".to_owned());
+            self.riven.error = Some("El catálogo del motor exacto no está disponible.".to_owned());
             return;
         };
         let form = self.riven.form.clone();

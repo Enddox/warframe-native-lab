@@ -756,7 +756,9 @@ fn mod_card(
         .corner_radius(4.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.set_max_width(ui.available_width());
+            let w = ui.available_width().clamp(220.0, 560.0);
+            ui.set_max_width(w);
+            ui.set_min_width(w);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("{}.", index + 1))
@@ -868,42 +870,47 @@ fn result_view(ui: &mut egui::Ui, res: &BuildResult, analysis: &BuildAnalysis) {
         }
     });
     ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        stat_tile(
-            ui,
-            "DPS analítico",
-            &fmt_num(analysis.analytic.dps, 0),
-            CYAN,
-        );
-        stat_tile(
-            ui,
-            "DPS directo",
-            &fmt_num(analysis.analytic.direct, 0),
-            GOLD,
-        );
-        stat_tile(ui, "DPS DoT", &fmt_num(analysis.analytic.dot, 0), ACCENT);
-        stat_tile(
-            ui,
-            "TTK determinista",
-            &fmt_ttk(analysis.deterministic.ttk, analysis.deterministic.capped),
-            TEXT,
-        );
-        let mc_ttk = analysis.monte_carlo.steady_ttk;
-        stat_tile(
-            ui,
-            "TTK Monte Carlo",
-            &mc_ttk
-                .map(|t| fmt_ttk(t, false))
-                .unwrap_or_else(|| "—".to_owned()),
-            GREEN,
-        );
-        stat_tile(
-            ui,
-            "Análisis",
-            &format!("{:.0} ms", analysis.elapsed_ms),
-            MUTED,
-        );
-    });
+    egui::Grid::new("build_result_tiles")
+        .num_columns(3)
+        .spacing(egui::vec2(8.0, 8.0))
+        .show(ui, |ui| {
+            stat_tile(
+                ui,
+                "DPS analítico",
+                &fmt_num(analysis.analytic.dps, 0),
+                CYAN,
+            );
+            stat_tile(
+                ui,
+                "DPS directo",
+                &fmt_num(analysis.analytic.direct, 0),
+                GOLD,
+            );
+            stat_tile(ui, "DPS DoT", &fmt_num(analysis.analytic.dot, 0), ACCENT);
+            ui.end_row();
+            stat_tile(
+                ui,
+                "TTK determinista",
+                &fmt_ttk(analysis.deterministic.ttk, analysis.deterministic.capped),
+                TEXT,
+            );
+            let mc_ttk = analysis.monte_carlo.steady_ttk;
+            stat_tile(
+                ui,
+                "TTK Monte Carlo",
+                &mc_ttk
+                    .map(|t| fmt_ttk(t, false))
+                    .unwrap_or_else(|| "—".to_owned()),
+                GREEN,
+            );
+            stat_tile(
+                ui,
+                "Análisis",
+                &format!("{:.0} ms", analysis.elapsed_ms),
+                MUTED,
+            );
+            ui.end_row();
+        });
     ui.add_space(6.0);
 
     if let Some(info) = &res.exh {
@@ -1528,6 +1535,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
             });
             ui.add_space(6.0);
+            let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
             ui.columns(2, |cols| {
                 egui::ScrollArea::vertical()
                     .id_salt("build_config_scroll")
@@ -1535,7 +1543,6 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .show(&mut cols[0], |ui| {
                         config_panel(ui, cat, app);
                     });
-                let result_w = cols[1].available_width();
                 egui::ScrollArea::vertical()
                     .id_salt("build_result_scroll")
                     .auto_shrink([false, false])

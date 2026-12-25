@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
 use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
@@ -12,7 +13,6 @@ use warframe_core::web_engine::model::{
     EnemyConfig as WebEnemyConfig, ExhaustiveProgress, RivenState,
 };
 use warframe_core::web_engine::{WebCatalog, WebWeapon};
-use warframe_core::Slot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Page {
@@ -138,8 +138,7 @@ impl BuildForm {
                 .iter()
                 .any(|m| {
                     m.get("exilus") == Some(&Value::Bool(true))
-                        && m.get("name").and_then(Value::as_str)
-                            == Some(self.exilus_name.as_str())
+                        && m.get("name").and_then(Value::as_str) == Some(self.exilus_name.as_str())
                 });
             if !valid {
                 self.exilus_name.clear();
@@ -475,7 +474,11 @@ pub fn forced_mod_options_for(
         .filter(|m| weak > 0.0 || m.get("requiresWeakPoint") != Some(&Value::Bool(true)))
         .filter_map(|m| {
             let n = m.get("name").and_then(Value::as_str).unwrap_or("");
-            if n.is_empty() { None } else { Some(n.to_owned()) }
+            if n.is_empty() {
+                None
+            } else {
+                Some(n.to_owned())
+            }
         })
         .collect();
     out.sort();
@@ -739,10 +742,12 @@ mod tests {
         let result = model::finish(cat, &bctx, &chosen, None);
         let analysis = model::analyze(&result, None, Some(4), Some(1));
         assert_eq!(result.chosen.len(), 8);
-        assert!(result
-            .chosen
-            .iter()
-            .any(|m| m.get("name").and_then(Value::as_str) == Some("Pressure Point")));
+        assert!(
+            result
+                .chosen
+                .iter()
+                .any(|m| m.get("name").and_then(Value::as_str) == Some("Pressure Point"))
+        );
         assert!(result.built.ev.rate > 0.0);
         assert!(analysis.analytic.dps > 0.0);
         assert_eq!(analysis.monte_carlo.runs, 4);
