@@ -1,45 +1,49 @@
 # Warframe Native Lab
 
-Aplicación de escritorio **100% Rust** para consultar armas de Warframe, optimizar builds con un motor de daño local y comparar Rivens. Es un proyecto independiente del repositorio web `warframe-autobuild`: no comparte código, build ni despliegue con la webapp.
+Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optimizar builds de mods y comparar Rivens. Es un proyecto independiente del repositorio web `warframe-autobuild`: no comparte código, build ni despliegue con la webapp, pero su motor es un port exacto de los motores TypeScript de la webapp, verificado contra los mismos fixtures.
 
-> Interfaz nativa con **egui/eframe 0.36**; motor, datos, optimizador y simulación en Rust puro. Sin navegador, sin WebView y sin JavaScript.
+> Interfaz nativa con **egui/eframe 0.36**; motor, datos, optimizador y simulación en Rust puro. Sin navegador, sin WebView, sin JavaScript y sin conexión.
 
-![Catálogo de armas](docs/screenshots/weapons.png)
+![Build optimizer](docs/screenshots/build-result.png)
 
 ## Qué incluye
 
 - **Inicio**: landing con estadísticas del dataset y accesos rápidos a las herramientas.
-- **Catálogo completo**: 623 armas (202 primarias, 157 secundarias, 264 melee), búsqueda, filtros por slot, tabla de estadísticas, modos de ataque, enlaces a wiki y lanzamiento directo a Build o Comparador de Rivens.
-- **Build optimizer**:
-  - Selector de arma, slot y modo de ataque.
-  - Objetivo configurable: facción, salud, escudo, armadura, tope de armadura, nivel base, nivel, Eximus, Steel Path, weak point hits, mods condicionales y shield gate enemigo.
-  - Arcano modelado por arma, bono Progenitor (armas Kuva/Tenet/Coda) e Incarnon Genesis EVO2–EVO4 para Strun, Mk1-Strun, Strun Wraith y Strun Prime.
-  - Hasta 8 mods forzados y Riven personalizado opcional.
-  - Optimización por haz analítico + pulido por intercambios + cribado determinista de eventos + carrera Monte Carlo adaptativa con hilos nativos (`rayon`).
-  - Búsqueda exhaustiva opcional con presupuesto de evaluaciones.
-  - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods elegidos, estadísticas de build, reparto de daño y tabla de la carrera Monte Carlo.
-- **Comparador de Rivens**: dos Rivens completos, objetivo y condiciones propias; cada Riven se optimiza con sus mejores 7 mods y ambos resultados se comparan con el mismo motor y objetivo.
-- **Biblioteca**: todos los mods (409) y arcanos (51) con b?squeda, filtros, estado de modelado, resumen y enlace a la wiki.
-- **Cambios**: historial de versiones y estado del camino a 1.0.
-- **Info / Modelo**: explicación del motor, límites y datos integrados.
-- **Persistencia**: selección de arma, objetivo, Riven, mods forzados y página se guardan con el almacenamiento de eframe.
-- **Interfaz**: tema oscuro inspirado en Warframe, widgets etiquetados y navegación por teclado estándar de egui. El cálculo pesado corre en hilos con canal de resultados y `ctx.request_repaint()`, nunca en el hilo de UI.
+- **Armas**: catálogo exacto de las 623 armas (202 primarias, 157 secundarias, 264 melee) con datos del `WebCatalog` embebido:
+  - Segmentado por slot con contadores, búsqueda por nombre, filtro de clase, «Solo Incarnon» y «Estadísticas avanzadas».
+  - Tabla con todas las columnas de la web (nombre, clase, trigger, daño, crítico, mult. crítico, estado, cadencia, recarga, maestría y 11 métricas avanzadas) ordenable pulsando cualquier cabecera.
+  - Detalle por arma: selector de modo de ataque, daño y crítico, desglose de tipos de daño con barras, disparo y munición o melee, rendimiento con ranking frente al resto del slot, información general, enlaces a la wiki y acciones directas a Build y Comparador de Rivens.
+- **Build optimizer** (motor exacto, en hilos nativos):
+  - Selector de arma, modo de ataque, enemigo completo (facción, salud, escudo, armadura, tope de armadura, nivel base, nivel, Eximus, Steel Path, weak point hits, shield gate/recarga) y escenario (duración 30 s/1/2/5 min, tiempo de recarga, mods condicionales, puntos débiles 0/25/50/100 %).
+  - Ranura de Exilus (con descripción) y ranura de arcano con selector, controles condicionales completos (sobreescudos, buff de rodadura, deslizamiento, sobre-guardia, combo, buffs de Warframe, armadura, energía, distancia de kill, lanzamiento de habilidad, acumulaciones, escudos/sobreescudos), descripción exacta, enlace wiki y **Auto arcanos**.
+  - Bono **Progenitor** para armas Kuva/Coda/Tenet con opción **Auto Progenitor**; **Incarnon Genesis** EVO2–EVO4 para Strun, Mk1-Strun, Strun Wraith y Strun Prime.
+  - Hasta 8 mods forzados, Riven personalizado y lista de mods no poseídos («No lo tengo» / «Lo tengo»).
+  - Búsqueda normal (haz analítico + cribado determinista + carrera Monte Carlo adaptativa) o **búsqueda exhaustiva** con presupuesto Fast/Deep/Maximum/Complete, progreso y cancelación.
+  - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods elegidos con **marginal `% DPS ± IC 95 %` por slot** (estudio emparejado con `fightSim` y semillas comunes), ranuras Exilus/Arcano, orden de elementos y elementos resultantes, sets activos, «Stock vs. construida», estados y procs con efecto dinámico, y **Simulación de pelea** con muertes y rango P10–P90, TTK simulado, primera muerte, daño efectivo, crítico, recargas, stacks dinámicos observados, reparto de daño, gráfica DPS/s y botón «Ejecutar de nuevo».
+- **Comparador de Rivens**: dos Rivens completos, objetivo y condiciones propios, arma/ataque, Incarnon EVO2–EVO4 y ranura de arcano con sus controles condicionales. Cada Riven se optimiza con sus mejores 7 mods y ambos se comparan con estudios emparejados de semillas comunes; la UI muestra veredicto con IC 95 % (gana A, gana B o empate), ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio de cada Riven, mods elegidos, elementos y nota metodológica.
+- **Biblioteca**: 409 mods y 51 arcanos con búsqueda, filtros, estado de modelado y enlace wiki.
+- **Info / Modelo** y **Cambios**: explicación del motor, límites reales y historial.
+- **Persistencia**: formularios de Build y Rivens, página y filtros del catálogo se guardan con el almacenamiento de eframe.
+- **Interfaz**: tema oscuro inspirado en Warframe; todos los cálculos pesados (optimización, exhaustiva, análisis, `fightSim`, marginales y comparaciones) corren en hilos con canal de resultados y `ctx.request_repaint()`, nunca en el hilo de UI.
 
-![Build optimizer](docs/screenshots/build-result.png)
+![Catálogo de armas](docs/screenshots/weapons.png)
 ![Comparador de Rivens](docs/screenshots/riven-compare.png)
 
 ## Ejecutar
 
-Requisitos: Rust estable **1.95 o superior** (egui 0.36; probado con Rust 1.100) y toolchain del sistema para compilar `eframe`/`wgpu`.
+Requisitos: Rust estable **1.95 o superior** (egui 0.36) y toolchain del sistema para compilar `eframe`/`wgpu`.
 
 ```bash
 # App de escritorio en release
 cargo run --release -p warframe-native
 
-# Tests del motor
+# Tests del workspace (motor + UI)
 cargo test --workspace
 
-# Benchmark/CLI del motor
+# Auditoría de paridad del motor analítico (5 casos, 40 comprobaciones)
+cargo run --release -p warframe-core --example web_engine_audit
+
+# Benchmark histórico del motor antiguo
 cargo run --release -p warframe-core --example bench
 
 # Typecheck y linter
@@ -51,68 +55,77 @@ cargo build --release -p warframe-native
 # Windows: target/release/warframe-native.exe
 ```
 
-En el benchmark incluido (Strun Wraith contra Lancer nivel 30, 8 slots, carrera Monte Carlo), el optimizador tarda **~0,25–0,38 s** en release en el equipo de desarrollo, frente a los segundos que tarda la versión web en el navegador.
-
 ## Arquitectura
 
 ```text
 warframe-autobuild-rs/
-├── assets/data/                 # JSON verificado copiado de la webapp (21-dic-2026)
+├── assets/
+│   ├── data/                  # JSON verificado copiado de la webapp (21-dic-2026)
+│   └── fixtures/              # engine-parity.json de la webapp
 ├── crates/
-│   ├── core/                    # warframe-core: sin dependencias de UI
-│   │   ├── src/types.rs         # datos, tipos de daño, estados, tablas wiki
-│   │   ├── src/data.rs          # carga embebida con include_str! + serde_json
-│   │   ├── src/catalog.rs       # cálculo de estadísticas de ataque y búsqueda
-│   │   ├── src/enemy.rs         # escalado de enemigos y facciones
-│   │   ├── src/beam.rs          # perfiles de armas continuas
-│   │   ├── src/build.rs         # mods, elementos, arcanos, Incarnon, Riven
-│   │   ├── src/analytic.rs      # DPS analítico esperado
-│   │   ├── src/combat.rs        # simulación de eventos determinista y estocástica
-│   │   ├── src/optimize.rs      # haz + pulido + cribado + carrera Monte Carlo + exhaustiva
-│   │   ├── src/riven.rs         # RivenStats -> Mod
-│   │   └── examples/bench.rs    # benchmark/CLI
-│   └── app/                     # warframe-native: frontend egui/eframe
-│       ├── src/main.rs          # NativeOptions + run_native
-│       ├── src/app.rs           # estado, hilos, persistencia, navegación
-│       ├── src/theme.rs         # tema oscuro
-│       ├── src/widgets.rs       # tarjetas, barras, combo, formulario Riven
-│       └── src/pages/           # weapons, build, riven, library, info
-├── docs/screenshots/            # capturas reales de la app
-└── Cargo.toml                   # workspace
+│   ├── core/                  # warframe-core: sin dependencias de UI
+│   │   ├── src/web_engine/    # PORT EXACTO de los motores web
+│   │   │   ├── sim.rs         # modelo analítico (sim.ts)
+│   │   │   ├── fight.rs       # engage analítico y determinista (fight.ts)
+│   │   │   ├── combat.rs      # motor de eventos y fightSim (combat.ts)
+│   │   │   ├── precision.rs   # carrera Monte Carlo adaptativa (precision.ts)
+│   │   │   ├── marginal.rs    # estudios emparejados e IC (marginal.ts)
+│   │   │   ├── model.rs       # contexto, optimizador, exhaustiva, Riven, arcanos
+│   │   │   ├── compare.rs     # comparador de Rivens y veredicto
+│   │   │   ├── buff_report.rs # stacks dinámicos observados
+│   │   │   ├── enemy.rs       # escalado de enemigos y facciones
+│   │   │   └── mod.rs         # WebCatalog, calc_entry, evaluate_build
+│   │   ├── src/{build,analytic,combat,optimize,catalog,enemy,beam,riven}.rs
+│   │   │                      # motor antiguo 0.1.0: solo compatibilidad, tests y benchmark
+│   │   ├── tests/             # paridad analítica, snapshot fightSim, optimizador/marginales, arcanos
+│   │   └── examples/          # web_engine_audit, bench
+│   └── app/                   # warframe-native: frontend egui/eframe
+│       ├── src/main.rs
+│       ├── src/app.rs         # estado, workers, persistencia, navegación
+│       ├── src/state.rs       # formularios, mapeo al BuildState exacto, helpers de workers
+│       ├── src/theme.rs
+│       ├── src/widgets.rs     # tarjetas, combo, riven_form, ranura de arcano…
+│       ├── src/pages/         # home, weapons, build, riven, library, info, changelog
+│       └── tests/             # pruebas de UI con egui_kittest
+├── docs/
+│   ├── PARITY.md              # checklist y estado del camino a 1.0
+│   ├── model.md               # descripción del motor y límites
+│   └── screenshots/           # capturas reales de la app
+└── Cargo.toml
 ```
 
 ### Motor de daño
 
-- **Modelo analítico** (`analytic.rs`): calcula DPS directo y DoT con pilas esperadas de Puncture/Viral/Corrosive/Cold, armadura escalada, resistencia de facción, Heat como reducción binaria de armadura mientras está activo, y DoTs de Slash/Heat/Toxin/Electricity/Gas/Blast. Integra 24 pasos en 60 s y calcula el estado estacionario para el reparto por tipo.
-- **Motor de eventos** (`combat.rs`): disparos y recargas reales, cargador, procs por disparo/perdigón, láser de un solo crítico por tick, ticks de DoT, capas Overguard/Shield/Health, armadura y strip por Corrosive/Heat, pilas Viral/Puncture/Cold/Corrosive, muerte y reaparición inmediata. Todos los stacks del jugador son estáticos por build (los arcanos de stacks se aproximan en la configuración).
-  - **Determinista**: daño directo esperado y procs esperados por tipo, con Slash forzado ponderado por `M_cond = 1 + (critE − 1)/pCrit`.
-  - **Estocástico**: tiradas reales de tier crítico, pellets de multishot, estado, conversión y HM; deduplicación de HM + conversión por tipo y golpe/tick.
-  - `fightSim` es el árbitro final mediante la carrera Monte Carlo (`optimize.rs`) con semillas comunes entre candidatas.
-- **Optimizador** (`optimize.rs`): haz sobre el modelo analítico (20 candidatas por paso, 28 finalistas finas), pulido de las 5 mejores con intercambios de un mod, cribado determinista de las finalistas, carrera Monte Carlo adaptativa (24 runs iniciales + tandas de 24 hasta 96, `z = 2.5` SE combinados) y búsqueda exhaustiva opcional con presupuesto.
-- **Hunter Munitions**: el Slash forzado usa el multiplicador crítico condicional en los motores de expectativas y el tier real en el estocástico. HM + Internal Bleeding/Hemorrhage se combinan como `a + b − a·b` (54,5% con 35%, 79% con 70% a cadencia baja) en lugar de sumarse. Tests específicos en `crates/core/tests/engine.rs`.
+El detalle completo está en [`docs/model.md`](docs/model.md). En resumen:
 
-## Límites y aproximaciones (intencionados y documentados)
+- **`web_engine`** es un port directo de `sim.ts`, `fight.ts`, `combat.ts`, `precision.ts`, `marginal.ts`, `model.ts`, `compare.ts`, `buffReport.ts` y del escalado de enemigos de la webapp. No es una reimplementación aproximada: usa las mismas fórmulas, el mismo orden de operaciones, las mismas hojas de datos y los mismos fixtures.
+- **Optimizador**: haz analítico global con pulido por intercambios → cribado determinista con el motor de eventos → carrera Monte Carlo adaptativa con `fightSim` real (semillas comunes, lotes de 24 runs, hasta 192) que decide la build final. Búsqueda exhaustiva opcional con presupuesto y progreso.
+- **Simulación**: `fightSim` ejecuta disparos, recargas, multishot, críticos, procs, estados con pilas y temporizadores reales, DoTs, Blast, escudos/sobre-guardia/salud, muerte y reaparición con stacks del jugador persistentes.
+- **Marginales `% DPS`**: estudio emparejado con `fightSim` (misma semilla para la build completa y la variante sin el slot), IC 95 % y tolerancia `max(0,5 pp, 2 % |gain|)`.
+- **Comparador de Rivens**: dos optimizaciones independientes + dos estudios emparejados con horizonte común; el veredicto solo declara ganador si el IC 95 % de la diferencia excluye 0.
 
-Esta app es una **reimplementación nativa completa a nivel de producto**, pero el motor no es bit-a-bit idéntico al de la webapp. Las diferencias conocidas:
+### Verificación
 
-- **Arcanos con stacks/temporizadores**: Merciless, Deadhead, Flare, Frostbite/Blight, Crux, Chipflip, Enervate y Plated Round se aproximan en `build.rs` con su valor medio/máximo (uptime o pilas esperadas). El simulador de eventos usa esa misma aproximación estática; no lleva temporizadores por arcano. Arcanos de utilidad sin daño a un objetivo único no alteran el resultado.
-- **Enervate**: el multiplicador crítico se aproxima con una probabilidad crítica media; no se simula el reinicio tras 6 críticos grandes.
-- **Mods condicionales**: con «Mods condicionales» activo se cuentan activos o a pilas completas; no se simulan sus disparadores temporales. Las pilas de Galvanized se incorporan con el valor del mod al máximo definido en los datos.
-- **Enemigos**: no se modela la regeneración de escudo enemiga; el shield gate es una aproximación simple (0,1 s / 5% de fuga para daño directo, DoTs lo ignoran). La reducción de armadura por Heat se aproxima como 50% mientras hay un proc activo. No se modelan habilidades enemigas, daño de área, encadenamiento de haces, punch-through ni munición recogida.
-- **DoTs**: Gas se aproxima con instancias independientes en el motor de eventos (el analítico usa el tope de 10); Blast se aproxima como una detonación tras la mecha, sin acumulación de 10 cargas ni daño en área.
-- **Optimizador**: el haz no permuta todas las ordenaciones elementales; usa el orden de la lista de mods elegida. La búsqueda exhaustiva está limitada por presupuesto y puede agotarlo antes de cubrir todas las combinaciones.
-- **Comparador de Rivens**: cada Riven se optimiza por separado y el veredicto usa el TTK Monte Carlo (o determinista si falta); no muestra intervalo de confianza ni prueba de empate estadístico como la webapp.
-- **Contenido**: Incarnon Genesis solo está modelado para las cuatro variantes Strun; el resto de armas usan sus formas base. No hay editor manual de los 8 slots ni selector Exilus/Auto arcanes; se usan mods forzados, Riven y el autobuild.
-- **Datos**: snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualiza desde red.
+- `crates/core/tests/web_engine_parity.rs`: 5 casos del fixture `engineCases`, 40 comprobaciones con tolerancia de 12/9 dígitos.
+- `crates/core/tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
+- `crates/core/tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye un snapshot estricto de Skana + Pressure Point forzado contra la web.
+- `crates/core/tests/web_engine_arcane_info.rs`: 6 pruebas que comparan los textos de arcanos con la lógica de la webapp.
+- `crates/core/tests/engine.rs`: 9 pruebas históricas del motor antiguo (datos, catálogo, analítico, optimizador, Riven, exhaustiva).
+- `crates/app`: pruebas de mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas y pruebas de UI con `egui_kittest`.
+- Auditoría real de la app en Windows (1320×860, 980×640 y zoom 150 %): catálogo, Build completa con marginales y simulación, Comparador de Rivens e Info.
 
-Los detalles completos están también en [`docs/model.md`](docs/model.md) y en la pestaña **Info / Modelo** de la app.
+## Límites reales
 
-## Tests y verificación
+Son los mismos que los de la webapp (ver [`docs/model.md`](docs/model.md) para el detalle):
 
-- `crates/core/tests/engine.rs`: **9 tests** de datos, catálogo, analítico vs eventos, optimizador, Riven fijo, búsqueda exhaustiva con presupuesto y precisión de Hunter Munitions.
-- `cargo check --workspace` y `cargo build --release -p warframe-native` correctos.
-- Verificación manual de la app real en Windows: catálogo, cambio a Build, optimización completa, persistencia visual de resultados, pantalla de Rivens e Info; capturas en `docs/screenshots/`.
-- No hay todavía una suite E2E automatizada de UI (egui_kittest); el motor sí está cubierto por tests.
+- Un solo objetivo: no se modela daño en área a otros enemigos, encadenamiento de haces, habilidades enemigas, punch-through ni recogida de munición.
+- Incarnon Genesis EVO2–EVO4 solo para Strun, Mk1-Strun, Strun Wraith y Strun Prime; el resto de armas no tiene evoluciones modeladas.
+- Mods y arcanos `modeled:false` (utilidad/Exilus y cinco arcanos) se listan con su motivo pero no puntúan.
+- Escudo enemigo opcional (shield gate + regeneración) con constantes aproximadas documentadas; tope de armadura global 2700 más tope opcional por unidad.
+- Objetivo único «Fastest kill».
+- Los datos son un snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualizan desde la red.
+
+La app es una herramienta de estimación basada en la wiki, no un simulador frame-perfect del juego.
 
 ## Créditos
 
