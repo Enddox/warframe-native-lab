@@ -1,17 +1,22 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
+use warframe_core::web_engine::combat::{FightSimResult, fight_sim};
 use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
+use warframe_core::web_engine::marginal::{MarginalEstimate, MarginalProgress, MarginalVariant};
 use warframe_core::web_engine::model::{
     self, ArcaneState, Budget, BuildAnalysis, BuildResult, BuildState,
     EnemyConfig as WebEnemyConfig, ExhaustiveProgress, RivenState,
 };
+use warframe_core::web_engine::precision::horizon_for_rate_with;
 use warframe_core::web_engine::{WebCatalog, WebWeapon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -45,6 +50,12 @@ impl Page {
 pub struct BuildOutcome {
     pub result: BuildResult,
     pub analysis: BuildAnalysis,
+    /// Effective state used for the result (Auto arcanes / Auto progenitor may change arc/elem).
+    pub effective: BuildState,
+    /// Shot-by-shot fight simulation shown by the "Simulación de pelea" panel.
+    pub fight: FightSimResult,
+    pub fight_seed: u32,
+    pub fight_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,7 +74,14 @@ pub struct BuildForm {
     pub riven: RivenStats,
     pub cond: bool,
     pub weak: f64,
-    pub arcane_active: bool,
+    pub reload: bool,
+    /// Fight length in seconds (web TIMES: 30 / 60 / 120 / 300).
+    pub t: f64,
+    pub auto_arc: bool,
+    pub auto_elem: bool,
+    pub arc_state: ArcaneState,
+    /// Mods the user marked as not owned (web `disabled` set; skipped by the engine).
+    pub disabled_mods: BTreeSet<String>,
 }
 
 impl Default for BuildForm {
@@ -86,7 +104,12 @@ impl Default for BuildForm {
             },
             cond: true,
             weak: 0.0,
-            arcane_active: true,
+            reload: true,
+            t: 60.0,
+            auto_arc: false,
+            auto_elem: false,
+            arc_state: ArcaneState::default(),
+            disabled_mods: BTreeSet::new(),
         }
     }
 }
@@ -198,19 +221,20 @@ impl BuildForm {
             i64::from(self.incarnon[1]),
             i64::from(self.incarnon[2]),
         ];
-        state.t = 60.0;
-        state.reload = true;
-        state.auto_arc = false;
-        state.auto_elem = false;
+        state.t = self.t;
+        state.reload = self.reload;
+        state.auto_arc = self.auto_arc;
+        state.auto_elem = self.auto_elem;
         state.elem_bonus = self.progenitor.clone();
         state.seed = 1;
         state.exilus = self.exilus_name.clone();
         state.arc = self.arcane_name.clone();
-        state.arc_state = arc_state_for(self.arcane_active);
+        state.arc_state = self.arc_state.clone();
         state.weak = self.weak;
         state.cond = self.cond;
         state.exh = exhaustive;
         state.budget = budget_from_number(budget);
+        state.disabled_mods = self.disabled_mods.clone();
         state.level = self.enemy.level;
         state.eximus = self.enemy.eximus;
         state.sp = self.enemy.steel_path;
@@ -244,28 +268,40 @@ pub fn budget_from_number(n: usize) -> Budget {
     }
 }
 
-/// Web `DEFAULT_ARC_STATE` when conditions are active; otherwise every conditional source is off.
-pub fn arc_state_for(active: bool) -> ArcaneState {
-    if active {
-        ArcaneState::default()
-    } else {
-        ArcaneState {
-            overcharge: false,
-            accuracy: false,
-            akimbo: false,
-            dauntless: false,
-            scourge: false,
-            kinship_buffs: 0,
-            primary_overcharge_active: false,
-            primary_overcharge_energy: 0.0,
-            warframe_armor: 0.0,
-            vendetta_close: false,
-            fractal_reset_active: false,
-            melee_exposure_stacks: 0.0,
-            retaliation_shields: 0.0,
-            retaliation_overshields: 0.0,
+/// Candidate elements for Auto progenitor bonus (web `runBuild` order).
+pub const AUTO_ELEM_CANDIDATES: [&str; 7] = [
+    "Impact",
+    "Heat",
+    "Cold",
+    "Electricity",
+    "Toxin",
+    "Magnetic",
+    "Radiation",
+];
+
+/// Candidate arcane names for Auto arcanes: empty (no arcane) followed by the modeled arcanes
+/// that fit the weapon (web filters `modeled !== false && kind !== 'unmodeled'`).
+pub fn auto_arc_candidate_names(cat: &WebCatalog, w: &WebWeapon) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for a in model::arcane_options(cat, w) {
+        if a.get("modeled") == Some(&Value::Bool(false)) {
+            continue;
+        }
+        if a.get("kind").and_then(Value::as_str) == Some("unmodeled") {
+            continue;
+        }
+        if let Some(n) = a.get("name").and_then(Value::as_str) {
+            if !n.is_empty() {
+                out.push(n.to_owned());
+            }
         }
     }
+    out
+}
+
+/// Next seed for the "Run again" button: `(seed * 7919 + 13) % 1000003`.
+pub fn next_fight_seed(seed: u32) -> u32 {
+    ((u64::from(seed) * 7919 + 13) % 1_000_003) as u32
 }
 
 fn clean_label(s: &str) -> String {
@@ -319,7 +355,9 @@ pub struct RivenForm {
     pub incarnon: [i32; 3],
     pub cond: bool,
     pub weak: f64,
-    pub arcane_active: bool,
+    pub reload: bool,
+    pub t: f64,
+    pub arc_state: ArcaneState,
     pub a: RivenStats,
     pub b: RivenStats,
 }
@@ -336,7 +374,9 @@ impl Default for RivenForm {
             incarnon: [-1, -1, -1],
             cond: true,
             weak: 0.0,
-            arcane_active: true,
+            reload: true,
+            t: 60.0,
+            arc_state: ArcaneState::default(),
             a: RivenStats {
                 dmg: 200.0,
                 cc: 100.0,
@@ -415,14 +455,14 @@ impl RivenForm {
             i64::from(self.incarnon[1]),
             i64::from(self.incarnon[2]),
         ];
-        state.t = 60.0;
-        state.reload = true;
+        state.t = self.t;
+        state.reload = self.reload;
         state.auto_arc = false;
         state.auto_elem = false;
         state.elem_bonus = self.progenitor.clone();
         state.seed = 1;
         state.arc = self.arcane_name.clone();
-        state.arc_state = arc_state_for(self.arcane_active);
+        state.arc_state = self.arc_state.clone();
         state.weak = self.weak;
         state.cond = self.cond;
         state.exh = false;
@@ -486,16 +526,6 @@ pub fn forced_mod_options_for(
     out
 }
 
-/// Usable (modeled) arcane names for a weapon, in catalog family order.
-pub fn usable_arcane_names(cat: &WebCatalog, weapon: &WebWeapon) -> Vec<String> {
-    model::arcane_options(cat, weapon)
-        .iter()
-        .filter(|a| a.get("modeled") != Some(&Value::Bool(false)))
-        .filter(|a| a.get("kind").and_then(Value::as_str) != Some("unmodeled"))
-        .filter_map(|a| a.get("name").and_then(Value::as_str).map(str::to_owned))
-        .collect()
-}
-
 /// Exilus mod names for a weapon (informational slot; never changes TTK).
 pub fn exilus_names(cat: &WebCatalog, weapon: &WebWeapon) -> Vec<String> {
     let mut out: Vec<String> = cat
@@ -517,13 +547,6 @@ pub fn mod_note<'a>(cat: &'a WebCatalog, name: &str) -> Option<&'a str> {
         .chain(cat.family_mods("melee"))
         .find(|m| m.get("name").and_then(Value::as_str) == Some(name))
         .and_then(|m| m.get("note").and_then(Value::as_str))
-}
-
-pub fn arcane_note<'a>(cat: &'a WebCatalog, name: &str) -> Option<&'a str> {
-    cat.arcane_list()
-        .iter()
-        .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
-        .and_then(|a| a.get("note").and_then(Value::as_str))
 }
 
 pub fn faction_keys(cat: &WebCatalog) -> Vec<String> {
@@ -560,12 +583,217 @@ pub fn enemy_presets(cat: &WebCatalog) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
+/// Exact Build worker job: Auto progenitor -> Auto arcanes -> normal/exhaustive flow, then the
+/// analysis and the shot-by-shot fight simulation shown in the Fight sim panel.
+///
+/// Mirrors web `runBuild` in `BuildPage.tsx` (the normal/exhaustive branch only runs when neither
+/// Auto mode is active, exactly like the web page).
+pub fn run_build_job<F>(
+    cat: &WebCatalog,
+    form: &BuildForm,
+    exhaustive: bool,
+    budget: usize,
+    fast: bool,
+    mut on_exhaustive_progress: F,
+) -> Result<BuildOutcome, String>
+where
+    F: FnMut(ExhaustiveProgress),
+{
+    let (weapon, state) = form.to_web_state(cat, exhaustive, budget)?;
+    let (working, result) =
+        if state.auto_elem && state.w.is_some() && model::is_adversary_weapon(&weapon.name) {
+            let mut best: Option<(BuildResult, String)> = None;
+            let mut best_rate = f64::NEG_INFINITY;
+            for el in AUTO_ELEM_CANDIDATES {
+                let mut trial = state.clone();
+                trial.elem_bonus = el.to_owned();
+                let bctx = model::context(cat, &weapon, trial.idx, &trial);
+                let mut env = json!({});
+                let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
+                let r = model::finish(cat, &bctx, &chosen, None);
+                if r.built.ev.rate > best_rate {
+                    best_rate = r.built.ev.rate;
+                    best = Some((r, el.to_owned()));
+                }
+            }
+            let (r, el) = best.ok_or_else(|| {
+                "No hay candidatos para el bono Progenitor automático.".to_owned()
+            })?;
+            let mut w = state.clone();
+            w.elem_bonus = el;
+            (w, r)
+        } else if state.auto_arc {
+            let Some(w) = state.w.clone() else {
+                return Err("Selecciona un arma válida.".to_owned());
+            };
+            let auto_state = model::auto_arc_condition_state(&state.arc_state);
+            let mut best: Option<(BuildResult, String)> = None;
+            let mut best_rate = f64::NEG_INFINITY;
+            for name in auto_arc_candidate_names(cat, &w) {
+                let mut trial = state.clone();
+                trial.arc = name.clone();
+                trial.arc_state = auto_state.clone();
+                let bctx = model::context(cat, &weapon, trial.idx, &trial);
+                let mut env = json!({});
+                let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
+                let r = model::finish(cat, &bctx, &chosen, None);
+                let rate = r.built.ev.rate;
+                if rate > best_rate {
+                    best_rate = rate;
+                    best = Some((r, name));
+                }
+            }
+            let (r, name) =
+                best.ok_or_else(|| "No hay candidatos para los arcanos automáticos.".to_owned())?;
+            let mut w = state.clone();
+            w.arc = name;
+            w.arc_state = model::auto_arc_condition_state(&state.arc_state);
+            (w, r)
+        } else {
+            let bctx = model::context(cat, &weapon, state.idx, &state);
+            let result = if exhaustive {
+                // Web `startExhaustive`: heuristic build first, then one-by-one combinations with
+                // progress; the exhaustive info is attached by `finish`.
+                let heur = model::optimize_default(&bctx, &bctx.lib);
+                let (mods, info) = model::run_exhaustive_with(
+                    &bctx,
+                    &heur,
+                    state.budget,
+                    &mut on_exhaustive_progress,
+                    &|| false,
+                );
+                model::finish(cat, &bctx, &mods, Some(info))
+            } else {
+                let mut env = json!({});
+                let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
+                model::finish(cat, &bctx, &chosen, None)
+            };
+            (state.clone(), result)
+        };
+
+    // `fast` only trims the final Monte Carlo analysis runs (24); the fight simulation panel keeps
+    // the web run counts (120 runs, or 60 when T >= 120 s).
+    let runs = if fast { Some(24) } else { None };
+    let analysis = model::analyze(&result, None, runs, None);
+    let t = if working.t != 0.0 { working.t } else { 60.0 };
+    let fight_runs = if t >= 120.0 { 60 } else { 120 };
+    let fight_env = json!({"T": t, "shieldMech": result.shield_mech});
+    let fight_start = Instant::now();
+    let fight = fight_sim(&result.built.cfg, &result.enemy, &fight_env, fight_runs, 1);
+    let fight_ms = fight_start.elapsed().as_secs_f64() * 1000.0;
+    Ok(BuildOutcome {
+        result,
+        analysis,
+        effective: working,
+        fight,
+        fight_seed: 1,
+        fight_ms,
+    })
+}
+
+/// Exact paired marginal plan from `BuildResultView.tsx`: the full build versus the same build
+/// without each chosen mod (`slot-i`), without the active modeled arcane (`arcane`) and without
+/// the Progenitor element bonus (`eb`, adversary weapons only).
+pub fn marginal_plan(
+    cat: &WebCatalog,
+    outcome: &BuildOutcome,
+) -> (f64, Value, Vec<MarginalVariant>) {
+    let res = &outcome.result;
+    let snap = &outcome.effective;
+    let horizon = horizon_for_rate_with(res.built.ev.rate, 30.0, 300.0);
+    let eval_env = json!({"T": horizon, "shieldMech": res.shield_mech});
+    let opts_json = res.opts.to_json();
+    let goal = if snap.goal.is_empty() {
+        "dps".to_owned()
+    } else {
+        snap.goal.clone()
+    };
+    let mut variants: Vec<MarginalVariant> = Vec::new();
+    for i in 0..res.chosen.len() {
+        let without: Vec<Value> = res
+            .chosen
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| *idx != i)
+            .map(|(_, m)| m.clone())
+            .collect();
+        let wb = model::evaluate_build(
+            &res.base, &without, &res.enemy, &eval_env, &goal, &opts_json,
+        );
+        variants.push(MarginalVariant {
+            key: format!("slot-{i}"),
+            cfg: wb.cfg,
+        });
+    }
+    if let Some(arc) = model::current_arcane(cat, &res.w, &snap.arc, &snap.arc_state) {
+        let arc_name = arc
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(snap.arc.as_str());
+        let modeled = arc.get("modeled") != Some(&Value::Bool(false));
+        let opts_arc_name = res
+            .opts
+            .arcane
+            .as_ref()
+            .and_then(|a| a.get("name"))
+            .and_then(Value::as_str);
+        if modeled && !snap.arc.is_empty() && opts_arc_name == Some(arc_name) {
+            let no_arc_opts = res.opts.without_arcane();
+            let wb = model::evaluate_build(
+                &res.base,
+                &res.chosen,
+                &res.enemy,
+                &eval_env,
+                &goal,
+                &no_arc_opts,
+            );
+            variants.push(MarginalVariant {
+                key: "arcane".to_owned(),
+                cfg: wb.cfg,
+            });
+        }
+    }
+    if (!snap.elem_bonus.is_empty() || snap.auto_elem) && model::is_adversary_weapon(&res.w.name) {
+        let mut tmp = snap.clone();
+        tmp.elem_bonus.clear();
+        tmp.auto_elem = false;
+        let no_eb = model::context(cat, &res.w, tmp.idx, &tmp);
+        let wb = model::evaluate_build(
+            &no_eb.base,
+            &res.chosen,
+            &res.enemy,
+            &eval_env,
+            &goal,
+            &opts_json,
+        );
+        variants.push(MarginalVariant {
+            key: "eb".to_owned(),
+            cfg: wb.cfg,
+        });
+    }
+    (horizon, eval_env, variants)
+}
+
 #[derive(Debug)]
 pub enum WorkerMsg {
     Build(Result<BuildOutcome, String>),
     Exhaustive(Result<BuildOutcome, String>),
     ExhaustiveProgress(ExhaustiveProgress),
     Riven(Result<CompareResult, String>),
+    /// Marginal study progress/final estimates for the result identified by `token`.
+    Marginal {
+        token: u64,
+        data: BTreeMap<String, MarginalEstimate>,
+        horizon: f64,
+        running: bool,
+    },
+    /// Re-run of the Fight sim panel with a new seed, same result token.
+    Fight {
+        token: u64,
+        seed: u32,
+        result: FightSimResult,
+        ms: f64,
+    },
 }
 
 pub struct BuildPageState {
@@ -580,6 +808,18 @@ pub struct BuildPageState {
     pub exhaustive: bool,
     pub exhaustive_budget: usize,
     pub exhaustive_progress: Option<ExhaustiveProgress>,
+    /// True when the form changed after the last simulated result (web `pending`).
+    pub pending: bool,
+    /// Incremented for every new build; marginal/fight workers only apply to the same token.
+    pub result_token: u64,
+    pub marginal: BTreeMap<String, MarginalEstimate>,
+    pub marginal_horizon: f64,
+    pub marginal_running: bool,
+    pub marginal_progress: Option<MarginalProgress>,
+    pub marginal_rx: Option<Receiver<WorkerMsg>>,
+    pub marginal_cancel: Option<Arc<AtomicBool>>,
+    pub fight_running: bool,
+    pub fight_rx: Option<Receiver<WorkerMsg>>,
 }
 
 impl BuildPageState {
@@ -600,6 +840,16 @@ impl BuildPageState {
             exhaustive: false,
             exhaustive_budget: 30_000,
             exhaustive_progress: None,
+            pending: false,
+            result_token: 0,
+            marginal: BTreeMap::new(),
+            marginal_horizon: 60.0,
+            marginal_running: false,
+            marginal_progress: None,
+            marginal_rx: None,
+            marginal_cancel: None,
+            fight_running: false,
+            fight_rx: None,
         }
     }
 }
@@ -674,7 +924,17 @@ mod tests {
         f.forced_names = vec!["Galvanized Hell".into(), String::new()];
         f.weak = 50.0;
         f.cond = false;
-        f.arcane_active = false;
+        f.arc_state = ArcaneState {
+            overcharge: false,
+            kinship_buffs: 0,
+            primary_overcharge_active: false,
+            ..ArcaneState::default()
+        };
+        f.reload = false;
+        f.t = 120.0;
+        f.auto_arc = true;
+        f.auto_elem = true;
+        f.disabled_mods.insert("Galvanized Hell".into());
         f.enemy.shield_gate = true;
         f.enemy.level = 120.0;
         let (_, st) = f.to_web_state(cat, false, 10_000).unwrap();
@@ -690,9 +950,75 @@ mod tests {
         assert_eq!(st.level, 120.0);
         assert_eq!(st.budget, Budget::Fast);
         assert!(!st.exh);
+        assert_eq!(st.t, 120.0);
+        assert!(!st.reload);
+        assert!(st.auto_arc);
+        assert!(st.auto_elem);
+        assert_eq!(st.seed, 1);
         assert!(!st.arc_state.overcharge);
         assert_eq!(st.arc_state.kinship_buffs, 0);
         assert!(!st.arc_state.primary_overcharge_active);
+        assert!(st.arc_state.accuracy);
+        assert_eq!(st.disabled_mods.len(), 1);
+        assert!(st.disabled_mods.contains("Galvanized Hell"));
+    }
+
+    #[test]
+    fn legacy_forms_without_arc_state_load_with_defaults() {
+        let old_build = r#"{
+            "weapon_slot": "Secondary",
+            "weapon_name": "Lex Prime",
+            "arcane_name": "Secondary Enervate",
+            "arcane_active": false,
+            "cond": true,
+            "weak": 0.0
+        }"#;
+        let form: BuildForm = serde_json::from_str(old_build).unwrap();
+        assert_eq!(form.weapon_name, "Lex Prime");
+        assert_eq!(form.arcane_name, "Secondary Enervate");
+        assert_eq!(form.arc_state, ArcaneState::default());
+        assert!(form.reload);
+        assert_eq!(form.t, 60.0);
+        assert!(!form.auto_arc);
+        assert!(!form.auto_elem);
+        assert!(form.disabled_mods.is_empty());
+
+        let old_riven = r#"{
+            "weapon_slot": "Secondary",
+            "weapon_name": "Lex Prime",
+            "arcane_name": "Secondary Enervate",
+            "arcane_active": false
+        }"#;
+        let rf: RivenForm = serde_json::from_str(old_riven).unwrap();
+        assert_eq!(rf.arc_state, ArcaneState::default());
+        assert!(rf.reload);
+        assert_eq!(rf.t, 60.0);
+    }
+
+    #[test]
+    fn auto_candidate_helpers_filter_unmodeled_and_bad_seeds() {
+        let cat = catalog().expect("catalog");
+        let lex = cat.weapon("Secondary", "Lex Prime").unwrap();
+        let cands = auto_arc_candidate_names(cat, &lex);
+        assert_eq!(cands.first().map(String::as_str), Some(""));
+        assert!(cands.iter().any(|n| n == "Secondary Enervate"));
+        assert!(!cands.iter().any(|n| n == "Secondary Outburst"));
+        assert!(!cands.iter().any(|n| n == "Secondary Surge"));
+
+        let strun = cat.weapon("Primary", "Strun Wraith").unwrap();
+        let cands = auto_arc_candidate_names(cat, &strun);
+        assert!(cands.iter().any(|n| n == "Shotgun Vendetta"));
+        assert!(cands.iter().any(|n| n == "Primary Frostbite"));
+        assert!(!cands.iter().any(|n| n == "Primary Darkshot"));
+        assert_eq!(AUTO_ELEM_CANDIDATES.len(), 7);
+        assert_eq!(AUTO_ELEM_CANDIDATES[0], "Impact");
+        assert_eq!(AUTO_ELEM_CANDIDATES[6], "Radiation");
+
+        assert_eq!(next_fight_seed(1), 7932);
+        assert_eq!(
+            next_fight_seed(7932),
+            (7932u64 * 7919 + 13) as u32 % 1_000_003
+        );
     }
 
     #[test]
@@ -706,10 +1032,26 @@ mod tests {
         rf.a.status_duration = 40.0;
         rf.b.element = "Heat".into();
         rf.b.elem_pct = 60.0;
+        rf.arcane_name = "Secondary Enervate".into();
+        rf.arc_state = ArcaneState {
+            accuracy: false,
+            ..ArcaneState::default()
+        };
+        rf.reload = false;
+        rf.t = 120.0;
+        rf.cond = false;
         let (w, base, a, b) = rf.to_web_compare(cat).unwrap();
         assert_eq!(w.name, "Strun Wraith");
         assert!(!base.rv.on);
         assert!(base.forced_mods.is_empty());
+        assert!(!base.auto_arc && !base.auto_elem);
+        assert_eq!(base.exh, false);
+        assert_eq!(base.budget, Budget::Fast);
+        assert_eq!(base.t, 120.0);
+        assert!(!base.reload);
+        assert!(!base.cond);
+        assert_eq!(base.arc, "Secondary Enervate");
+        assert!(!base.arc_state.accuracy);
         assert!(riven_has_stats(&a));
         assert!(riven_has_stats(&b));
         assert_eq!(a.el, "");

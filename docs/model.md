@@ -1,85 +1,72 @@
 # Modelo de daño y límites — Warframe Native Lab
 
-Este documento describe el motor Rust nativo. La app web `warframe-autobuild` es la referencia funcional, pero este proyecto vive en un repositorio aparte y tiene su propia implementación.
+Este documento describe el motor de la app nativa Rust. La webapp `warframe-autobuild` es la referencia funcional; el motor exacto de `crates/core/src/web_engine/` es un port directo de sus motores TypeScript y se verifica con los mismos fixtures y tolerancias.
 
 ## 1. Datos y catálogo
 
-Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026:
+Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026 y se embeben en el binario:
 
 - 623 armas: 202 primarias, 157 secundarias y 264 melee.
 - 409 mods: 109 rifle, 91 escopeta, 103 pistola y 106 melee.
 - 51 arcanos de arma, 17 presets de enemigo y 14 facciones.
-- Incarnon Genesis de Strun, Mk1-Strun, Strun Wraith y Strun Prime.
+- Incarnon Genesis EVO2–EVO4 de Strun, Mk1-Strun, Strun Wraith y Strun Prime.
 
-`catalog.rs` reproduce el cálculo de estadísticas del catálogo (daño, crítico esperado, estado, multishot, DPS de ráfaga/sostenido/estallido, tiempo de vida). `enemy.rs` reproduce las curvas de escalado de salud, escudo y armadura de la wiki, incluyendo Eximus, Steel Path, overguard, tope global de 2700 y tope opcional por unidad.
+`web_engine::WebCatalog` agrupa las filas de ataque por arma exactamente como `src/lib/catalog.ts` (ataque principal = «Normal Attack», clase limpia, flags Incarnon, wiki). `web_engine::calc_entry` reproduce `calc()`: daño total, crítico esperado, estado, multishot, procs/disparo, DPS de ráfaga/sostenido/estallido, DPS esperado, bono crítico, daño de cargador y de por vida. La tabla y el detalle de Armas de la app nativa consumen estos datos exactos.
 
-## 2. Configuración de build (`build.rs`)
+`web_engine::enemy` reproduce el escalado de salud, escudo, armadura y Overguard de la wiki (Eximus, Steel Path, tope global de armadura 2700, tope opcional por unidad, shield gate/regeneración opcional).
 
-1. Se clona el modo de ataque seleccionado.
-2. Se aplica el bono Progenitor (60% del daño base) si el arma es Kuva/Tenet/Coda.
-3. Se aplica Incarnon Genesis EVO2–EVO4 si el arma tiene datos: daño plano por perdigón, multishot de Blazing Barrel a 5 pilas, recarga de EVO3 en forma normal, crítico/estado base o Incarnon según la forma.
-4. Se agregan los mods: daño, físicos, críticos, estado, multishot, cadencia (con `frBow` en arcos), cargador, recarga, duración, daño de estado, daño de facción, `dmgPerStatus`, `wpd`, `wpcc`, `punctureStacks`, `forceProc`, `procConvert`, exclusiones y bloqueos (`locks`).
-5. Los sets Kinbound y Sacrificial escalan sus stats primarios ×1.25 con dos piezas; Vigilante aporta su probabilidad de subir un tier crítico en primarias.
-6. Los mods elementales primarios se combinan por pares en orden (mods primero, luego elementos nativos ordenados Heat → Cold → Electricity → Toxin). Los elementales directos (Viral, Corrosivo, Gas, Magnético, Radiación, Blast, Void, Tau) se suman directamente. El orden es el de la lista de mods, no se exploran todas las permutaciones.
-7. Se calculan multishot, cadencia, cargador redondeado, recarga, crítico, estado, multiplicador de facción, `procBonus` por tipo y perfil de arma continua (`beam.rs`).
-8. Los arcanos modelados se aproximan estáticamente (ver límites).
+## 2. Motor exacto (`crates/core/src/web_engine/`)
 
-### Arcanos implementados como aproximación estática
+| Módulo | Origen web | Contenido |
+|---|---|---|
+| `sim.rs` | `sim.ts` | `prepare`, `configure`, `evaluate`, `dpsAt`, `stateAt`, `ratesAt`, `orderings`, elementos/Tau/IPS, sets, condicionales, modificadores de facción, armas continuas (rampa, decaimiento, munición), Puncture, Viral, Corrosive, Cold, Heat, DoTs, Hunter Munitions y criticidad condicional. |
+| `fight.rs` | `fight.ts` | `engage`, `engageOnce`, `engageKillStacks`, `engageWeakPointKills`, `layerRateParts`, shield gate analítico y `engageDiscrete`. |
+| `combat.rs` | `combat.ts` | Motor de eventos compartido: disparos y recargas reales, procs por perdigón, estados con pilas y temporizadores reales, DoTs, Blast, arcanos dinámicos (Enervate, Chipflip, Flare, Frostbite/Blight, Crux, Plated Round, Galvanized, etc.), `discreteSustained`, `fightSim` estocástico con semillas, traza y `buffStats`. |
+| `precision.rs` | `precision.ts` | `horizonForRate` y `raceMonteCarlo` adaptativo (lotes de 24 runs, líder y rivales dentro de z = 2,5 SE, hasta 192 runs). |
+| `marginal.rs` | `marginal.ts` | `pairedGain`, `marginalTolerance`, `steadySummary` y `runMarginalStudy` emparejado con semillas comunes, IC 95 % y cancelación/progreso. |
+| `model.rs` | `model.ts` | `context`, `optimize` (haz global, pulido con swaps, cribado determinista, carrera Monte Carlo), búsqueda exhaustiva con presupuesto, `finish`, `analyze`, `currentArcane`/`arcaneInfo`, Exilus, mods forzados, sets, Riven, Incarnon, enemigo actual y `fxText`. |
+| `compare.rs` | `compare.ts` | `compareRivens`, `verdictOf`, `emptyCompareRiven`, `rivenHasStats`: dos Rivens optimizados por separado y comparados con estudios emparejados, IC 95 % y veredicto de empate. |
+| `buff_report.rs` | `buffReport.ts` | `dynamicBuffReport`: rangos observados de stacks y stats durante `fightSim`. |
 
-- `killStacks` (Merciless, Deadhead): daño aditivo con el 85% del valor máximo aproximado; recarga si aplica; Deadhead añade bonus de headshot.
-- `critStacks` (Enervate): suma plana de probabilidad crítica equivalente a ~0.75 × reset de pilas por `critPerHit`.
-- `flareStacks`: 70% del bonus máximo de daño.
-- `conditionalCrit`, `weakCrit`, `buffCrit`: bonos aditivos de crítico según condiciones activas.
-- `procStacks` (Frostbite/Blight): 50% del tope de pilas aplicado a daño crítico y multishot.
-- `crux`, `platedRound`, `conjVoltage`, `shiver`, `baseDamage`, `conditionalReload`, `conditionalElement`, `conditionalMultishotEnergy`, `conditionalMultishotReload`, `nextShotWeak`, `doughty`, `duplicateCrit`, `shieldDamage`, `flatOnProc`: fórmulas simplificadas equivalentes a las de la web en el estado estacionario.
-- `encumber`, `randomStatus`, `procStacks` de estados raros y utilidades: no alteran el daño directo modelado.
+### Optimizador
 
-## 3. Modelo analítico (`analytic.rs`)
+1. **Haz analítico**: evalúa todos los mods y pares compatibles, conserva 20 parciales por slot (48 en modo `thorough`), re-puntúa 32 finalistas con el modelo analítico y pule los 16 mejores (24 en `thorough`) con intercambios y refills de dos slots.
+2. **Cribado determinista**: las pulidas más 8 finalistas finas pasan por `engageDiscrete` (10 muertes, 5 de rampa, todas las ordenaciones elementales, reaparición inmediata con estados del objetivo reiniciados y stacks del jugador persistentes).
+3. **Carrera Monte Carlo**: las 8 mejores (12 en `thorough`) entran en `raceMonteCarlo` con `fightSim` real, semillas comunes, horizonte adaptativo 60–300 s para ~30 muertes, 5 muertes de rampa y muestras estables por run. Es el árbitro final; el determinista solo criba.
+4. **Exhaustiva opcional**: enumera combinaciones compatibles con el presupuesto elegido (`Fast`, `Deep`, `Maximum`, `Complete`), informando progreso y conservando la mejor encontrada.
 
-Para cada paso temporal:
+### Búsqueda exhaustiva
 
-- Pila esperada de Puncture → bonus de probabilidad crítica aditivo (0,05 por pila, tope `p_max`).
-- Viral esperado (tope 10, 6 s) → multiplicador de daño hasta ×4.25.
-- Corrosivo esperado (tope 10, 8 s) → strip de armadura; Heat activo reduce armadura a la mitad.
-- Cold esperado → bonus de daño crítico.
-- Armadura escalada del enemigo con `1 − 0.9·sqrt(min(armadura, 2700)/2700)`.
-- Directo: `h × (ΣA + B0·gs·U) × critDirect × facción × armadura × viral × outputMult + arcFlat × tasaProcs × facción`.
-- DoT por tipo: `k × modBase × (1 + procBonus) × critPonderado × facción² × armadura × viral × pilas × outputMult × (1 + sdmg)`.
-- Se integran 24 pasos en 60 s para el resultado mostrado y se evalúa `t = 1e6` para el estado estacionario y el reparto por tipo.
+`run_exhaustive_with` porta `startExhaustive`: parte de la heurística, enumera combinaciones válidas de slots libres (sin duplicados, conflictos ni más de 4 elementales), reporta `tested`, `fraction`, `elapsed`, `eta`, `pool`, `r`, `upper` y se puede cancelar. `ExhaustiveInfo` (`complete`, `cancelled`, `improved`, `gain`, `seconds`, `tested`, `pool`, `fullSpace`, etc.) se adjunta al resultado.
 
-### Hunter Munitions y procs forzados
+### Comparador de Rivens
 
-- `pCrit` es la probabilidad de crítico del golpe (mezcla body/weak point + Puncture).
-- `critE` es el multiplicador crítico esperado incondicional.
-- Un Slash forzado en crítico se pondera con `M_cond = 1 + (critE − 1)/pCrit`; los procs normales y la conversión sola usan `critE`.
-- HM y Internal Bleeding/Hemorrhage se combinan por tipo como `a + b − a·b`; la parte crítica es `pCrit·(h + b − h·b)` con `M_cond` y la conversión no crítica `(1 − pCrit)·b` con ×1.
-- En continuas el proceso es una vez por tick fusionado.
+`compare_rivens` siguie el flujo de `src/pages/RivenComparePage.tsx`: optimiza cada Riven con sus 7 mejores mods, ejecuta dos estudios emparejados (`A completa vs B` y `A sin Riven`; `B completa vs A` y `B sin Riven`) con horizonte común `horizonForRate(min(rateA, rateB), 30, 300)`, 5 muertes de rampa, semillas comunes, 48 runs iniciales y tandas de 24 hasta 192 con tolerancia `max(0,5 pp, 2 % |gain|)`. `verdict_of` solo declara ganador cuando el IC 95 % de A−B excluye 0; si no, empate. La UI muestra veredicto, ventaja `% DPS ±IC`, DPS efectivo simulado, TTK/kills por minuto, margen propio de cada Riven, 8 mods elegidos, elementos y nota metodológica.
 
-## 4. Motor de eventos (`combat.rs`)
+### Buffs dinámicos
 
-- Un `FightState` por run: capas Overguard/Shield/Health, pila de estados con expiración, DoTs programados, cargador/recarga, próxima cadencia, tiempo de aparición para la rampa de armas continuas.
-- Disparo no continuo determinista: daño directo esperado por disparo y procs esperados por tipo (incluyendo HM/conversión ponderados).
-- Disparo no continuo estocástico: pellets reales (parte entera + Bernoulli de la fracción), tier crítico real por perdigón, procs de estado reales, conversión por proc y HM una vez por tipo y golpe.
-- Arma continua: un tick por `1/cadencia`; un solo crítico por tick; el multishot multiplica daño y probabilidad de estado; HM/conversión se aplican una vez por tick; los DoTs usan el daño fusionado.
-- Los DoTs se programan a `t + delay + i` con `ticks = floor(6 × durMult)` (Slash/Heat/Toxin/Electricity/Gas) y Blast tras su mecha.
-- Al morir un enemigo se registra el instante, se reinician estados/DoTs del objetivo y aparece otro idéntico; los stats del jugador son estáticos por build.
-- El resultado por run calcula el intervalo medio entre muertes descartando las primeras 5 muertes cuando hay suficientes. La carrera Monte Carlo usa semillas comunes por índice de run entre candidatas.
+`buff_report::dynamic_buff_report` agrega `buffStats` de todas las runs de `fightSim`: nombre real del buff, rango observado mín–máx, tope, texto de stat exacta y tooltip con regla, duración y tope; incluye buffs nunca activados con 0 stacks.
 
-## 5. Optimizador (`optimize.rs`)
+## 3. Verificación de paridad
 
-1. **Haz**: todos los mods elegibles por compatibilidad; se conservan 20 estados por paso (configurable). Puntuación = `score_analytic` (media de 10 pasos en 30 s + 25% del estacionario).
-2. **Pulido**: las 5 mejores pasan por intercambios de un mod (2 rondas) con el modelo analítico.
-3. **Evaluación final**: 28 finalistas se evalúan con el analítico detallado; se calcula el horizonte de simulación (`60–240 s` para ~25 muertes esperadas).
-4. **Cribado determinista**: cada finalista corre el motor de eventos determinista en su horizonte.
-5. **Carrera Monte Carlo**: las 4 mejores pasan a runs estocásticos con semillas comunes; 24 runs iniciales, tandas de 24 para la líder y rivales dentro de `2,5 × SE combinado`, máximo 96 runs. Gana el menor TTK estable medio.
-6. **Exhaustiva opcional**: enumera combinaciones compatibles con presupuesto de evaluaciones; conserva las 28 mejores analíticas y aplica el mismo cribado/carrera.
+- `tests/web_engine_parity.rs`: fixture `engineCases` con 5 casos y 40 comprobaciones (DPS, directo, DoT, crítico y cadencia) con tolerancia de 12/9 dígitos.
+- `tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
+- `tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, búsqueda exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye snapshot estricto de Skana + Pressure Point forzado contra la web.
+- `examples/web_engine_audit.rs`: auditoría de los 5 casos del fixture con el motor exacto.
+- Pruebas adicionales compararon 24 escenarios extra contra el motor TypeScript real (arcanos, Galvanized, Chipflip, melee, escudos, haces) sin divergencias.
 
-## 6. Límites conocidos
+## 4. Límites reales (los mismos que la webapp)
 
-- No es una réplica bit-a-bit del motor web; los arcanos dinámicos, Enervate, Galvanized por muerte y mods condicionales usan valores medios/estáticos.
-- No se modelan áreas, encadenamiento, habilidades enemigas, punch-through, munición recogida, regeneración de escudo enemiga ni el resto de Incarnon Genesis.
-- El shield gate enemigo es una aproximación simple; el strip de Heat es binario.
-- Gas en el motor de eventos no comparte el tope de 10 nubes del analítico; Blast no acumula 10 cargas ni hace daño de área.
-- El haz no reordena elementos; la búsqueda exhaustiva puede agotar presupuesto antes de cubrir todas las combinaciones.
-- El comparador de Rivens no calcula intervalo de confianza ni prueba estadística de empate.
-- El catálogo y los datos no se actualizan desde red; son el snapshot verificado del 21-dic-2026.
+- **Un objetivo**: no se modela daño en área a otros enemigos, encadenamiento de haces, habilidades enemigas, punch-through, recogida de munición ni la munición máxima como recurso.
+- **Armas continuas**: se modelan rampa, decaimiento, munición por tick, Multishot fusionado, Microwave de Nukor/Kuva Nukor y perfiles por arma; no el encadenamiento ni el comportamiento especial de carga de Onos Incarnon.
+- **Incarnon Genesis**: solo las cuatro variantes Strun tienen datos EVO2–EVO4; no se modela la carga/transformación, el cargador separado de Incarnon ni EVO2 en la fila AoE. El resto de armas Incarnon no tiene evoluciones.
+- **Mods y arcanos**: los marcados `modeled:false` en los datos (Exilus/utilidad y cinco arcanos: Primary Debilitate, Primary Compression, Primary Darkshot, Secondary Outburst y Secondary Surge) se listan con su motivo pero no puntúan. Los condicionales se cuentan activos o a pilas completas con «Contar mods condicionales». Los condicionales de arcanos tienen controles propios en la ranura del arcano.
+- **Escudo enemigo**: el shield gate y la regeneración son un interruptor opcional apagado por defecto; las constantes no publicadas por la wiki son aproximaciones documentadas (0,1 s / 5 % de fuga para daño directo, retardo y tasa de regeneración; Toxin y weak points lo saltan y los DoTs lo ignoran).
+- **Armadura**: tope global 2700 (90 % de reducción) más campo opcional de tope por unidad; las stats base son las que introduce el usuario, no las de una unidad concreta.
+- **Rivens**: las estadísticas se interpretan como porcentajes tal como los muestra el juego (los IPS ya incluyen el ×1,5 de Update 45); no se tiran ni valoran Rivens. El comparador no expone bono Progenitor, mods forzados, Auto arcanos ni Exilus, igual que la web.
+- **Objetivo único**: «Fastest kill» (menor tiempo de muerte contando todos los estados); no hay objetivos separados de crítico o estado.
+- **Datos**: snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualiza desde la red.
+
+## 5. Motor antiguo
+
+`crates/core/src/{build,analytic,combat,optimize,catalog,enemy,beam,riven}.rs` forman el motor nativo aproximado de las primeras versiones (`0.1.0`). Se conserva para compatibilidad y para las pruebas y el benchmark históricos (`examples/bench.rs`, `tests/engine.rs`); la UI de Build, Comparador de Rivens y Armas usa `web_engine`. No se debe usar el motor antiguo para resultados nuevos.

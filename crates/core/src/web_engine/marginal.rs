@@ -414,6 +414,31 @@ pub fn run_marginal_study(
     )
 }
 
+/// Same exact study as [`run_marginal_study`], with cancellation and progress callbacks for the
+/// UI. The runner is the real `run_fight_sim` and the yield hook is a no-op, so the sequence of
+/// simulation calls and seeds matches [`run_marginal_study`] exactly.
+pub fn run_marginal_study_exact<C, P>(
+    o: &MarginalStudyOptions<'_>,
+    is_cancelled: C,
+    on_progress: P,
+) -> Option<BTreeMap<String, MarginalEstimate>>
+where
+    C: Fn() -> bool,
+    P: FnMut(&BTreeMap<String, MarginalEstimate>, MarginalProgress),
+{
+    run_marginal_study_with(
+        o,
+        |cfg, enemy, env, runs, seed| {
+            let sim = run_fight_sim(cfg, enemy, env, runs, seed);
+            MarginalRunOutput::from_fight_sim(&sim)
+        },
+        || {},
+        on_progress,
+        |_s| {},
+        is_cancelled,
+    )
+}
+
 /// Re-exported helper for callers that want the observed buff map from a simulation.
 pub fn observed_from_sim(sim: &FightSimResult) -> &std::collections::HashMap<String, BuffExt> {
     &sim.buff_stats

@@ -9,13 +9,11 @@ use warframe_core::web_engine::model::{self, RivenState, fx_text};
 use warframe_core::web_engine::sim;
 
 use crate::app::WarframeApp;
-use crate::state::{
-    RivenForm, arcane_note, faction_keys, faction_stat_note, riven_state_from_stats,
-    usable_arcane_names,
-};
+use crate::state::{RivenForm, faction_keys, faction_stat_note, riven_state_from_stats};
 use crate::theme::{ACCENT, BORDER, CARD, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    badge, card, combo, combo_index, fmt_num, primary_button, riven_form, stat_line, stat_tile,
+    arcane_slot, badge, card, combo, combo_index, fmt_num, primary_button, riven_form, stat_line,
+    stat_tile, weak_selector,
 };
 
 fn num(v: &Value, k: &str) -> f64 {
@@ -213,31 +211,22 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 });
             }
             incarnon_panel(ui, cat, &mut form);
-            let arcanes = usable_arcane_names(cat, &w);
-            let mut options = vec!["(ninguno)".to_owned()];
-            options.extend(arcanes);
-            let mut sel = if form.arcane_name.is_empty() {
-                "(ninguno)".to_owned()
-            } else {
-                form.arcane_name.clone()
-            };
-            ui.horizontal(|ui| {
-                ui.label("Arcano");
-                if combo(ui, "riven_arcane_combo", &mut sel, &options) {
-                    form.arcane_name = if sel == "(ninguno)" {
-                        String::new()
-                    } else {
-                        sel
-                    };
-                    dirty = true;
-                }
-            });
-            if !form.arcane_name.is_empty() {
-                if let Some(note) = arcane_note(cat, &form.arcane_name) {
-                    if !note.is_empty() {
-                        ui.label(RichText::new(note).size(11.0).color(MUTED));
-                    }
-                }
+            ui.separator();
+            ui.label(RichText::new("Arcano").strong().color(TEXT));
+            let mut auto_dummy = false;
+            let arc_changed = arcane_slot(
+                ui,
+                "riven",
+                cat,
+                &w,
+                &mut form.arcane_name,
+                &mut form.arc_state,
+                false,
+                &mut auto_dummy,
+                "Necesita un Adaptador de Arcano. El arcano y sus condiciones se aplican a ambas builds.",
+            );
+            if arc_changed {
+                dirty = true;
             }
             if !form.progenitor.is_empty() || model::is_adversary_weapon(&w.name) {
                 ui.label(
@@ -312,16 +301,19 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                     .changed();
                 ui.end_row();
             });
-        dirty |= ui.checkbox(&mut form.enemy.eximus, "Eximus").changed();
-        dirty |= ui
-            .checkbox(&mut form.enemy.steel_path, "Steel Path")
-            .changed();
-        dirty |= ui.checkbox(&mut form.cond, "Mods condicionales").changed();
-        ui.horizontal(|ui| {
-            ui.label("Weak point hits");
+        ui.horizontal_wrapped(|ui| {
+            dirty |= ui.checkbox(&mut form.enemy.eximus, "Eximus").changed();
             dirty |= ui
-                .add(egui::Slider::new(&mut form.weak, 0.0..=100.0).suffix("%"))
+                .checkbox(&mut form.enemy.steel_path, "Steel Path")
                 .changed();
+            dirty |= ui.checkbox(&mut form.cond, "Mods condicionales").changed();
+            dirty |= ui
+                .checkbox(&mut form.reload, "Incluir tiempo de recarga")
+                .changed();
+            dirty |= ui
+                .checkbox(&mut form.enemy.shield_gate, "Shield gate / recarga enemiga")
+                .changed();
+            dirty |= weak_selector(ui, "riven_weak_sel", &mut form.weak);
         });
         let enemy = form.preview_enemy(cat);
         ui.horizontal_wrapped(|ui| {
@@ -469,6 +461,9 @@ fn result_card(
         .corner_radius(6.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
+            let w = ui.available_width().clamp(220.0, 560.0);
+            ui.set_max_width(w);
+            ui.set_min_width(w);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(title).size(17.0).strong().color(color));
                 if is_winner {
@@ -484,52 +479,58 @@ fn result_card(
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                stat_tile(
-                    ui,
-                    "DPS efectivo (sim)",
-                    &data
-                        .summary
-                        .dps
-                        .map(|v| fmt_num(v, 0))
-                        .unwrap_or_else(|| "—".to_owned()),
-                    CYAN,
-                );
-                stat_tile(
-                    ui,
-                    "TTK estable (sim)",
-                    &data
-                        .summary
-                        .ttk
-                        .map(|v| fmt_ttk(v, false))
-                        .unwrap_or_else(|| "—".to_owned()),
-                    GOLD,
-                );
-                stat_tile(
-                    ui,
-                    "Muertes / min",
-                    &data
-                        .summary
-                        .kpm
-                        .map(|v| fmt_num(v, 2))
-                        .unwrap_or_else(|| "—".to_owned()),
-                    GREEN,
-                );
-                let marginal_text = match &data.marginal {
-                    Some(est) => match est.gain {
-                        Some(g) => format!("{}% ±{} pp", fmt_gain(g), fmt_ci(est.ci)),
-                        None => "—".to_owned(),
-                    },
+            let marginal_text = match &data.marginal {
+                Some(est) => match est.gain {
+                    Some(g) => format!("{}% ±{} pp", fmt_gain(g), fmt_ci(est.ci)),
                     None => "—".to_owned(),
-                };
-                stat_tile(ui, "Riven en su build", &marginal_text, ACCENT);
-                stat_tile(
-                    ui,
-                    "TTK analítico",
-                    &fmt_ttk(data.result.built.ev.ttk, data.result.built.ev.capped),
-                    TEXT,
-                );
-            });
+                },
+                None => "—".to_owned(),
+            };
+            egui::Grid::new(format!("riven_card_tiles_{title}"))
+                .num_columns(2)
+                .spacing(egui::vec2(8.0, 8.0))
+                .show(ui, |ui| {
+                    stat_tile(
+                        ui,
+                        "DPS efectivo (sim)",
+                        &data
+                            .summary
+                            .dps
+                            .map(|v| fmt_num(v, 0))
+                            .unwrap_or_else(|| "—".to_owned()),
+                        CYAN,
+                    );
+                    stat_tile(
+                        ui,
+                        "TTK estable (sim)",
+                        &data
+                            .summary
+                            .ttk
+                            .map(|v| fmt_ttk(v, false))
+                            .unwrap_or_else(|| "—".to_owned()),
+                        GOLD,
+                    );
+                    ui.end_row();
+                    stat_tile(
+                        ui,
+                        "Muertes / min",
+                        &data
+                            .summary
+                            .kpm
+                            .map(|v| fmt_num(v, 2))
+                            .unwrap_or_else(|| "—".to_owned()),
+                        GREEN,
+                    );
+                    stat_tile(ui, "Riven en su build", &marginal_text, ACCENT);
+                    ui.end_row();
+                    stat_tile(
+                        ui,
+                        "TTK analítico",
+                        &fmt_ttk(data.result.built.ev.ttk, data.result.built.ev.capped),
+                        TEXT,
+                    );
+                    ui.end_row();
+                });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(format!(
@@ -581,10 +582,10 @@ fn result_card(
                         TEXT
                     }))
                     .on_hover_text(fx.clone());
-                    if !fx.is_empty() {
-                        ui.label(RichText::new(fx).size(11.0).color(MUTED));
-                    }
                 });
+                if !fx.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(fx).size(11.0).color(MUTED)).wrap());
+                }
             }
             let elems: Vec<String> = data
                 .result
@@ -707,6 +708,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
             });
             ui.add_space(6.0);
+            let result_w = (ui.ctx().content_rect().width() * 0.47).clamp(360.0, 640.0) - 12.0;
             ui.columns(2, |cols| {
                 egui::ScrollArea::vertical()
                     .id_salt("riven_config_scroll")
@@ -718,6 +720,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .id_salt("riven_result_scroll")
                     .auto_shrink([false, false])
                     .show(&mut cols[1], |ui| {
+                        ui.set_max_width(result_w);
                         if loading {
                             card(ui, |ui| {
                                 ui.horizontal(|ui| {

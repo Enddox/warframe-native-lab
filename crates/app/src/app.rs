@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
 
@@ -7,16 +9,17 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use warframe_core::DataStore;
+use warframe_core::web_engine::combat::fight_sim;
 use warframe_core::web_engine::compare::{compare_rivens, riven_has_stats};
-use warframe_core::web_engine::model::{
-    BuildAnalysis, BuildResult, ExhaustiveProgress, analyze, context, finish, optimize,
-    optimize_default, run_exhaustive_with,
+use warframe_core::web_engine::marginal::{
+    MarginalEstimate, MarginalProgress, MarginalStudyOptions, run_marginal_study_exact,
 };
 use warframe_core::web_engine::{WebCatalog, catalog};
 
 use crate::pages;
 use crate::state::{
     BuildForm, BuildOutcome, BuildPageState, Page, RivenForm, RivenPageState, WorkerMsg,
+    marginal_plan, next_fight_seed, run_build_job,
 };
 use crate::theme;
 
@@ -91,20 +94,162 @@ impl WarframeApp {
         app
     }
 
-    fn handle_build_result(&mut self, res: Result<BuildOutcome, String>) {
+    fn handle_build_result(&mut self, ctx: &egui::Context, res: Result<BuildOutcome, String>) {
         self.build.rx = None;
         self.build.loading = false;
         self.build.exhaustive_progress = None;
         match res {
             Ok(r) => {
+                // Auto modes persist the chosen arcane / progenitor in the form so the selectors
+                // show the effective choice (web calls `setState(working)`). Manual arcane
+                // conditions are only overwritten by the auto-mode condition state when Auto
+                // arcanes is on; the result keeps its own `effective` state for the marginals.
+                if r.effective.auto_arc {
+                    self.build.form.arcane_name = r.effective.arc.clone();
+                    self.build.form.arc_state = r.effective.arc_state.clone();
+                }
+                if r.effective.auto_elem {
+                    self.build.form.progenitor = r.effective.elem_bonus.clone();
+                }
+                self.build.pending = false;
                 self.build.result = Some(r);
                 self.build.error = None;
+                self.start_marginal(ctx);
             }
-            Err(e) => self.build.error = Some(e),
+            Err(e) => {
+                self.build.error = Some(e);
+                self.build.marginal.clear();
+                self.build.marginal_running = false;
+                self.build.marginal_progress = None;
+            }
         }
     }
 
-    fn poll_workers(&mut self) {
+    /// Stops a running marginal study (it checks the flag between runs).
+    fn cancel_marginal(&mut self) {
+        if let Some(c) = self.build.marginal_cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        self.build.marginal_rx = None;
+        self.build.marginal_running = false;
+        self.build.marginal_progress = None;
+    }
+
+    fn cancel_fight(&mut self) {
+        self.build.fight_rx = None;
+        self.build.fight_running = false;
+    }
+
+    /// Paired `% DPS` marginal study for the current result (web `BuildResultView` effect).
+    pub fn start_marginal(&mut self, ctx: &egui::Context) {
+        self.cancel_marginal();
+        let Some(outcome) = self.build.result.clone() else {
+            return;
+        };
+        let Some(cat) = self.web else {
+            self.build.marginal.clear();
+            self.build.marginal_running = false;
+            return;
+        };
+        let token = self.build.result_token;
+        self.build.marginal.clear();
+        self.build.marginal_progress = None;
+        let (horizon, eval_env, variants) = marginal_plan(cat, &outcome);
+        self.build.marginal_horizon = horizon;
+        if variants.is_empty() {
+            self.build.marginal_running = false;
+            return;
+        }
+        self.build.marginal_running = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.build.marginal_cancel = Some(cancel.clone());
+        let (tx, rx) = channel();
+        self.build.marginal_rx = Some(rx);
+        let ctx_worker = ctx.clone();
+        let result = outcome.result;
+        thread::spawn(move || {
+            let mut opts =
+                MarginalStudyOptions::new(&result.built.cfg, &result.enemy, horizon, variants);
+            opts.env = Some(&eval_env);
+            opts.warmup_kills = Some(5.0);
+            opts.initial_runs = Some(48.0);
+            opts.batch_runs = Some(24.0);
+            opts.max_runs = Some(192.0);
+            opts.seed = Some(1);
+            opts.abs_tol = Some(0.5);
+            opts.rel_tol = Some(0.02);
+            let cancel_c = cancel.clone();
+            let is_cancelled = move || cancel_c.load(Ordering::Relaxed);
+            let tx_progress = tx.clone();
+            let ctx_progress = ctx_worker.clone();
+            let mut on_progress = move |data: &BTreeMap<String, MarginalEstimate>,
+                                        _p: MarginalProgress| {
+                let _ = tx_progress.send(WorkerMsg::Marginal {
+                    token,
+                    data: data.clone(),
+                    horizon,
+                    running: true,
+                });
+                ctx_progress.request_repaint();
+            };
+            let study = catch_unwind(AssertUnwindSafe(|| {
+                run_marginal_study_exact(&opts, is_cancelled, &mut on_progress)
+            }));
+            if let Ok(Some(data)) = study {
+                let _ = tx.send(WorkerMsg::Marginal {
+                    token,
+                    data,
+                    horizon,
+                    running: false,
+                });
+            }
+            ctx_worker.request_repaint();
+        });
+    }
+
+    /// Re-runs the Fight sim panel with the next seed in a worker thread.
+    pub fn start_fight_again(&mut self, ctx: &egui::Context) {
+        if self.build.fight_running {
+            return;
+        }
+        let Some(outcome) = self.build.result.clone() else {
+            return;
+        };
+        let token = self.build.result_token;
+        let seed = next_fight_seed(outcome.fight_seed);
+        let t = if outcome.result.t != 0.0 {
+            outcome.result.t
+        } else {
+            60.0
+        };
+        let runs = if t >= 120.0 { 60 } else { 120 };
+        let shield_mech = outcome.result.shield_mech;
+        let cfg = outcome.result.built.cfg.clone();
+        let enemy = outcome.result.enemy.clone();
+        let (tx, rx) = channel();
+        self.build.fight_running = true;
+        self.build.fight_rx = Some(rx);
+        let ctx_worker = ctx.clone();
+        thread::spawn(move || {
+            let env = json!({"T": t, "shieldMech": shield_mech});
+            let start = std::time::Instant::now();
+            let res = catch_unwind(AssertUnwindSafe(|| {
+                fight_sim(&cfg, &enemy, &env, runs, seed)
+            }));
+            if let Ok(sim) = res {
+                let ms = start.elapsed().as_secs_f64() * 1000.0;
+                let _ = tx.send(WorkerMsg::Fight {
+                    token,
+                    seed,
+                    result: sim,
+                    ms,
+                });
+            }
+            ctx_worker.request_repaint();
+        });
+    }
+
+    fn poll_workers(&mut self, ctx: &egui::Context) {
         if let Some(rx) = self.build.rx.take() {
             loop {
                 match rx.try_recv() {
@@ -114,10 +259,10 @@ impl WarframeApp {
                         }
                     }
                     Ok(WorkerMsg::Build(res)) | Ok(WorkerMsg::Exhaustive(res)) => {
-                        self.handle_build_result(res);
+                        self.handle_build_result(ctx, res);
                         break;
                     }
-                    Ok(WorkerMsg::Riven(_)) => {}
+                    Ok(_) => {}
                     Err(TryRecvError::Empty) => {
                         self.build.rx = Some(rx);
                         break;
@@ -129,6 +274,71 @@ impl WarframeApp {
                             "El hilo de cálculo terminó sin devolver resultado. Prueba otra vez."
                                 .to_owned(),
                         );
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rx) = self.build.marginal_rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(WorkerMsg::Marginal {
+                        token,
+                        data,
+                        horizon,
+                        running,
+                    }) => {
+                        if token == self.build.result_token {
+                            self.build.marginal = data;
+                            self.build.marginal_horizon = horizon;
+                            self.build.marginal_running = running;
+                            if !running {
+                                self.build.marginal_progress = None;
+                                self.build.marginal_cancel = None;
+                            }
+                        }
+                        if !running {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => {
+                        self.build.marginal_rx = Some(rx);
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.build.marginal_running = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rx) = self.build.fight_rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(WorkerMsg::Fight {
+                        token,
+                        seed,
+                        result,
+                        ms,
+                    }) => {
+                        if token == self.build.result_token {
+                            if let Some(outcome) = self.build.result.as_mut() {
+                                outcome.fight = result;
+                                outcome.fight_seed = seed;
+                                outcome.fight_ms = ms;
+                            }
+                        }
+                        self.build.fight_running = false;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => {
+                        self.build.fight_rx = Some(rx);
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.build.fight_running = false;
                         break;
                     }
                 }
@@ -172,6 +382,11 @@ impl WarframeApp {
         if self.build.loading {
             return;
         }
+        self.cancel_marginal();
+        self.cancel_fight();
+        self.build.marginal.clear();
+        self.build.marginal_progress = None;
+        self.build.result_token = self.build.result_token.wrapping_add(1);
         self.build.error = None;
         self.build.result = None;
         self.build.exhaustive_progress = None;
@@ -197,37 +412,11 @@ impl WarframeApp {
         self.build.rx = Some(rx);
         self.build.exhaustive = exhaustive;
         let job = move || -> Result<BuildOutcome, String> {
-            let (weapon, state) = form.to_web_state(cat, exhaustive, budget)?;
-            let bctx = context(cat, &weapon, state.idx, &state);
-            let result: BuildResult = if exhaustive {
-                // Web `startExhaustive`: heuristic build first, then one-by-one combinations with
-                // cancellable progress; the exhaustive info is attached by `finish`.
-                let heur = optimize_default(&bctx, &bctx.lib);
-                let tx_p = tx_progress.clone();
-                let ctx_p = ctx_progress.clone();
-                let mut on_progress = move |p: ExhaustiveProgress| {
-                    let _ = tx_p.send(WorkerMsg::ExhaustiveProgress(p));
-                    ctx_p.request_repaint();
-                };
-                let never_cancel = || false;
-                let (mods, info) = run_exhaustive_with(
-                    &bctx,
-                    &heur,
-                    state.budget,
-                    &mut on_progress,
-                    &never_cancel,
-                );
-                finish(cat, &bctx, &mods, Some(info))
-            } else {
-                let mut env = json!({});
-                let chosen = optimize(&bctx, &bctx.lib, &mut env, false);
-                finish(cat, &bctx, &chosen, None)
+            let mut on_progress = move |p: warframe_core::web_engine::model::ExhaustiveProgress| {
+                let _ = tx_progress.send(WorkerMsg::ExhaustiveProgress(p));
+                ctx_progress.request_repaint();
             };
-            // `fast` only trims the final Monte Carlo run count; the optimizer itself is the exact
-            // standard (non-thorough) web flow.
-            let runs = if fast { Some(24) } else { None };
-            let analysis: BuildAnalysis = analyze(&result, None, runs, None);
-            Ok(BuildOutcome { result, analysis })
+            run_build_job(cat, &form, exhaustive, budget, fast, &mut on_progress)
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
@@ -306,9 +495,9 @@ impl WarframeApp {
 
 impl eframe::App for WarframeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.poll_workers();
+        self.poll_workers(ui.ctx());
         let loading = self.build.loading || self.riven.loading;
-        if loading {
+        if loading || self.build.marginal_running || self.build.fight_running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(80));
         }

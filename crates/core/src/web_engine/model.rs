@@ -50,6 +50,7 @@ use crate::web_engine::sim::{
     self, Config, EvalResult, PreparedBase, TYPES, better, configure, evaluate, get_num, get_str,
     js_round, orderings, prepare,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -232,7 +233,8 @@ impl RivenState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArcaneState {
     pub overcharge: bool,
     pub accuracy: bool,
@@ -1486,6 +1488,353 @@ pub fn current_arcane(
     };
     let _ = (max_stacks_a, dur_a);
     Some(out)
+}
+
+fn js_fixed(x: f64, digits: usize) -> String {
+    if x.is_nan() {
+        "NaN".to_string()
+    } else if x.is_infinite() {
+        if x > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+    } else {
+        format!("{x:.digits$}")
+    }
+}
+
+/// Web `arcaneInfo(w, arcName, arcState = DEFAULT_ARC_STATE)`.
+pub fn arcane_info(
+    cat: &WebCatalog,
+    w: &WebWeapon,
+    arc_name: &str,
+    arc_state: &ArcaneState,
+) -> String {
+    let Some(c) = current_arcane(cat, w, arc_name, arc_state) else {
+        return String::new();
+    };
+    let kind = get_str(&c, "kind").unwrap_or("");
+    let note = get_str(&c, "note").unwrap_or("").to_string();
+    if kind == "unmodeled" {
+        return format!("Not modeled: {note}");
+    }
+    if kind == "utility" {
+        return if note.is_empty() {
+            "No single-target damage effect.".to_string()
+        } else {
+            note
+        };
+    }
+    let n = |k: &str| get_num(&c, k);
+    let b = |k: &str| matches!(c.get(k), Some(Value::Bool(true)));
+    let jsn = |v: f64| js_num_str(v);
+    let r100 = |v: f64| js_num_str(js_round(v * 100.0));
+    let onoff = |v: bool| if v { "on" } else { "off" };
+    match kind {
+        "chipflip" => format!(
+            "Weak Point hits with 3 pellets: +{}% Critical Chance for {} s; non-Weak Point hits with 3 pellets: +{}% Critical Hit Damage for {} s. Additive with crit mods; both buffs affect all outgoing damage, are tracked with real {} s timers in the shot-by-shot simulation and use their exact stationary shot uptime in the analytic model.",
+            r100(n("critChance")),
+            jsn(n("dur")),
+            r100(n("critDamage")),
+            jsn(n("dur")),
+            jsn(n("dur"))
+        ),
+        "randomStatus" => format!(
+            "{}% chance on each melee hit to apply {} random Status Effects while Combo Count is below 6x (6x or more stops it); random statuses exclude Tau, Bind, Marrow and Rend (13 standard types). Counted only when Combo below 6x is on in the arcane slot (currently {}).",
+            r100(n("baseChance")),
+            jsn(n("statuses")),
+            onoff(b("active"))
+        ),
+        "encumber" => format!(
+            "{}% chance per status effect from this secondary to apply one extra random status effect (13 standard types, excluding Tau/Bind/Marrow/Rend), at most one per shot/instant. Exact chance per shot with floor(status chance) guaranteed procs plus the fractional proc per pellet, and fractional multishot handled as its own pellet roll. In the simulation, forced procs also count toward the trigger chance.",
+            r100(n("chance"))
+        ),
+        "critStacks" => {
+            let reset = n("reset");
+            format!(
+                "+{}% absolute crit chance per hit; the stacks reset after {} big critical hit{} (orange or red crits). Simulated multishot hits from the same shot count as one hit; at most 30 activations per second.",
+                r100(n("bonus")),
+                jsn(reset),
+                if reset > 1.0 { "s" } else { "" }
+            )
+        }
+        "flatOnProc" => format!(
+            "Deals {} flat damage on every status proc (matches the proc type). Not affected by damage mods or crit; scales with proc rate and faction damage once.",
+            jsn(n("flat"))
+        ),
+        "flareStacks" => format!(
+            "Each Heat proc adds 1 stack of secondary damage for {} s, up to {} stacks ({}% per stack, max {}% base damage), at most one stack per shot. All stacks share one timer; if {} s pass without a Heat proc they are lost at once. Expected stacks use the capped Poisson shared-timer formula with the per-shot Heat trigger chance.",
+            jsn(n("dur")),
+            jsn(n("max")),
+            r100(n("per")),
+            r100(n("per") * n("max")),
+            jsn(n("dur"))
+        ),
+        "conditionalCrit" => format!(
+            "+{}% critical chance while Overshields are active (rank 5). Additive with critical chance mods: base crit x (1 + crit mods + {}). Counted only when Overshields active is on in the arcane slot (currently {}).",
+            r100(n("baseBonus")),
+            js_fixed(n("baseBonus"), 1),
+            onoff(b("active"))
+        ),
+        "weakCrit" => format!(
+            "+{}% critical chance on Weak Point hits for {} s after rolling (rank 5). Additive with mods like Pistol Gambit and Pistol Acuity; only Weak Point hits are affected. Counted only when Roll buff active is on in the arcane slot (currently {}).",
+            r100(n("baseBonus")),
+            jsn(n("dur")),
+            onoff(b("active"))
+        ),
+        "buffCrit" => {
+            let buffs = n("buffs");
+            format!(
+                "+{}% critical chance per active Warframe buff applied to allies (rank 5), additive with critical chance mods. Counted with {} active buff{} (+{}%); set the number of Active Warframe buffs in the arcane slot. Starts at 3 buffs (the wiki example); Auto arcanes evaluates Secondary Kinship with 3 buffs, while selecting it manually lets you use any count up to 99.",
+                js_fixed(n("perBuff") * 100.0, 2),
+                jsn(buffs),
+                if buffs == 1.0 { "" } else { "s" },
+                js_fixed(n("bonus") * 100.0, 2)
+            )
+        }
+        "outburst" => {
+            let combo = n("combo");
+            let per = if combo != 0.0 {
+                js_round((n("bonusCd") / combo) * 100.0)
+            } else {
+                f64::NAN
+            };
+            format!(
+                "+{}% Critical Chance and +{}% Critical Damage per combo consumed when swapping to this secondary, for {} s at rank 5. Assumes {}x combo consumed (+{}% each); additive with mods like Pistol Gambit and Target Cracker.",
+                jsn(per),
+                jsn(per),
+                jsn(n("dur")),
+                jsn(combo),
+                r100(n("bonus"))
+            )
+        }
+        "ammoEfficiency" => format!(
+            "+{}% Ammo Efficiency while sliding or aim gliding with Dual Pistols, Dual Shotguns or (Prisma) Dual Decurions. Reduces ammo cost per shot: Base x (1 - {}). Hard capped at +75%. Not available on Exalted Weapons. Counted only when Sliding / aim gliding is on in the arcane slot (currently {}).",
+            r100(n("baseAmmoEff")),
+            jsn(n("baseAmmoEff")),
+            onoff(b("active"))
+        ),
+        "punctureCold" => format!(
+            "Each Puncture status applies {} Cold stacks to the target and nearby enemies within {} m (rank 5). Cold stacks use the normal 10-stack cap and 6 s duration (scaled by status duration mods) and do not combine with modded elements. Only the main target is simulated. The analytic model uses a compound-Poisson batch arrival (1 Cold per Cold proc, 3 Cold per Puncture proc) with the 10-stack cap and individual expiry; the simulation applies the 3 stacks directly.",
+            jsn(n("stacks")),
+            jsn(n("radius"))
+        ),
+        "shiver" => format!(
+            "+{}% damage per active Cold stack on the target at rank 5 (max +{}% at {} stacks). {} Reduced-effectiveness cases (Ballistica series charge attacks and Incarnon-modified secondaries) and radial damage are not modelled.",
+            r100(n("per")),
+            r100(n("per") * n("maxStacks")),
+            jsn(n("maxStacks")),
+            if b("mult") {
+                "On this weapon the wiki lists it acting multiplicatively with damage mods like Hornet Strike, so it is applied as a separate multiplier."
+            } else {
+                "Additive with damage mods like Hornet Strike on most weapons; expected/real Cold stacks come from the weapon or Secondary Cryogenic."
+            }
+        ),
+        "surge" => format!(
+            "On ability cast: next shot gets +{}% damage per current energy, up to x{} (rank 5); accumulates across casts and is consumed on firing. Assumes the maximum x{} multiplier is ready for every shot.",
+            js_fixed(n("perEnergy") * 100.0, 1),
+            jsn(n("mult")),
+            jsn(n("mult"))
+        ),
+        "overguardDamage" => format!(
+            "Deals x{} damage to enemy Overguard at rank 5; steals 1 Overguard per 100 damage (cap 15,000). The defensive Overguard steal is not simulated.",
+            jsn(n("mult"))
+        ),
+        "baseDamage" => format!(
+            "Consumes {} Overguard per hit to add +{} base damage before mods at rank 5. Counted only when Overguard available is on in the arcane slot (currently {}).",
+            jsn(n("overguard")),
+            jsn(n("baseFlat")),
+            onoff(b("active"))
+        ),
+        "conjVoltage" => format!(
+            "Each Electricity proc adds 1 stack for {} s: +{}% reload speed and +{}% multishot per stack (rank 5), up to {} stacks. All stacks share one timer and are lost together. Expected stacks use the exact capped Poisson shared-timer formula and solve the multishot/reload feedback loop.",
+            jsn(n("dur")),
+            js_fixed(n("rlPer") * 100.0, 1),
+            js_fixed(n("msPer") * 100.0, 1),
+            jsn(n("max"))
+        ),
+        "procStacks" => {
+            let per_cd = {
+                let s = js_fixed(n("perCd") * 100.0, 1);
+                if s.ends_with(".0") {
+                    s[..s.len() - 2].to_string()
+                } else {
+                    s
+                }
+            };
+            let per_ms = {
+                let mut s = js_fixed(n("perMs") * 100.0, 2);
+                while s.ends_with('0') {
+                    s.pop();
+                }
+                if s.ends_with('.') {
+                    s.pop();
+                }
+                s
+            };
+            format!(
+                "On applying a {} status effect: +{}% Critical Damage and +{}% Multishot per stack at rank 5, up to {} stacks, for {} s. All stacks share one timer and are lost together. Uses expected stacks from this primary's {} procs (multishot feedback loop solved); external sources are not counted and the simulation uses those expected values.",
+                get_str(&c, "trigger").unwrap_or(""),
+                per_cd,
+                per_ms,
+                jsn(n("cap")),
+                jsn(n("dur")),
+                get_str(&c, "trigger").unwrap_or("")
+            )
+        }
+        "platedRound" => format!(
+            "On reloading a primary magazine: damage bonus = 15 x sqrt(5 x magazine size) x reloaded fraction for {} s at rank 5, additive with Serration. Bows, battery magazines (AmmoType None) and melee cannot trigger it; partial reloads are not simulated. Modeled as the sustained average over the magazine firing time.",
+            jsn(n("dur"))
+        ),
+        "crux" => format!(
+            "On Weak Point Hit: +{}% Status Chance and +{}% Ammo Efficiency per stack for {} s at rank 5, up to {} stacks. All stacks are lost when the timer expires; each weak-point pellet can add a stack. Uses Weak point hits setting; expected stacks solve the ammo-efficiency/sustained-rate loop and the simulation uses those expected values.",
+            r100(n("perSc")),
+            r100(n("perAmmo")),
+            jsn(n("dur")),
+            jsn(n("cap"))
+        ),
+        "warframeArmorDamage" => {
+            let armor = n("armor");
+            let bonus = n("cap").min(0.0_f64.max(armor - 1000.0) * n("perArmor"));
+            format!(
+                "Damage bonus = min({}%, max(Warframe Armor - 1000, 0) x {}%) at rank 5, additive with Serration. Current Warframe armor: {} → +{}% damage (0-1000 armor gives nothing; caps at 1500 armor).",
+                r100(n("cap")),
+                js_fixed(n("perArmor") * 100.0, 1),
+                jsn(armor),
+                r100(bonus)
+            )
+        }
+        "conditionalMultishotEnergy" => {
+            let max_energy = n("maxEnergy");
+            let ratio = if max_energy == 0.0 {
+                if n("energy") == 0.0 {
+                    f64::NAN
+                } else {
+                    n("energy") / max_energy
+                }
+            } else {
+                n("energy") / max_energy
+            };
+            let frac = if ratio.is_nan() {
+                f64::NAN
+            } else if ratio > 1.0 {
+                1.0
+            } else {
+                ratio
+            };
+            let bonus = if b("active") { n("cap") * frac } else { 0.0 };
+            format!(
+                "While Energy is above 90%: +{}% Multishot at {} maximum Energy, scaling linearly with max Energy (rank 5), additive with multishot mods. Current Energy above 90%: {}; Warframe max energy: {} → +{}% Multishot.",
+                r100(n("cap")),
+                jsn(max_energy),
+                onoff(b("active")),
+                jsn(n("energy")),
+                r100(bonus)
+            )
+        }
+        "conditionalMultishotReload" => format!(
+            "On killing an enemy within 5 m with a shotgun: +{}% Multishot and +{}% Reload Speed for {} s at rank 5, additive with multishot and reload mods. Counted only when Kill within 5 m (sustained) is on (currently {}); assumes the buff is kept refreshed.",
+            r100(n("multishot")),
+            r100(n("reloadSpeed")),
+            jsn(n("dur")),
+            onoff(b("active"))
+        ),
+        "conditionalReload" => format!(
+            "On ability cast: +{}% Reload Speed for {} s at rank 5, additive with reload mods like Fast Hands. Counted only when Ability cast in last {} s is on (currently {}); ability cast uptime is not otherwise simulated.",
+            r100(n("reloadSpeed")),
+            jsn(n("dur")),
+            jsn(n("dur")),
+            onoff(b("active"))
+        ),
+        "shieldDamage" => {
+            let shields = n("shields");
+            let overshields = n("overshields");
+            let bonus = n("perShields") * (shields / 200.0).floor()
+                + n("perOvershields") * (overshields / 200.0).floor();
+            format!(
+                "Melee damage bonus = {}% x floor(Current Shields / 200) + {}% x floor(Current Overshields / 200) at rank 5, additive with mods like Pressure Point. Current shields: {}; overshields: {} → +{}% damage.",
+                r100(n("perShields")),
+                r100(n("perOvershields")),
+                jsn(shields),
+                jsn(overshields),
+                r100(bonus)
+            )
+        }
+        "conditionalElement" => format!(
+            "On ability cast: adds +{}% Corrosive Damage per stack to melee strikes for {} s at rank 5, up to {} stacks (+{}%), sharing one refreshed timer. Current stacks: {} (+{}% Corrosive damage as a direct element); ability casts are not otherwise simulated.",
+            r100(n("perStack")),
+            jsn(n("dur")),
+            jsn(n("maxStacks")),
+            r100(n("perStack") * n("maxStacks")),
+            jsn(n("stacks")),
+            r100(n("perStack") * n("stacks"))
+        ),
+        "doughty" => format!(
+            "Adds +round(Puncture share x modded Status Chance in percent x 0.1 x {}, one decimal) Critical Multiplier, capped at +50x. Computed from the modded weapon's final Puncture share and total status chance (including mods and stacks), then added flat to the final Critical Multiplier.",
+            js_fixed(n("bonus"), 1)
+        ),
+        "frozenDamageMult" => format!(
+            "Deals x{} damage to fully frozen enemies (10 Cold stacks) at rank 5. Rolling to apply Cold around the player is not simulated; the multiplier applies when the target reaches 10 Cold stacks from melee Cold procs (analytic uses the probability of 10 Cold stacks, simulation checks real stacks). Incoming critical damage from freezing is already part of the Cold status curve.",
+            jsn(n("mult"))
+        ),
+        "duplicateCrit" => format!(
+            "On Base (yellow, critical tier 1) Critical Hits: {}% chance at rank 5 for the attack to strike a second time, rerolling critical tier and status chance. Modeled as a direct-damage multiplier 1 + chance x P(tier 1) from the current modded crit chance; extra duplicate status rolls and forced-proc exceptions are not separately simulated.",
+            r100(n("chance"))
+        ),
+        "nextShotWeak" => format!(
+            "On Weak Point Hit: the next shot deals +{}% damage at rank 5, multiplicative with mods like Serration. Bows only (not crossbows). Modeled as expected next-shot factor 1 + {}% x P(any weak-point pellet in the previous shot) from the Weak point hits setting; first-shot and same-shot multishot edge cases are simplified.",
+            r100(n("bonus")),
+            r100(n("bonus"))
+        ),
+        "killStacks" => {
+            let per = n("per");
+            let max = n("max");
+            let pct = r100(per);
+            let total = r100(per * max);
+            if b("weakOnly") {
+                format!(
+                    "+{pct}% damage per Weak Point kill stack (up to {max} stacks = +{total}%), {} s and decay one at a time. Rank 5 passive: +{}% headshot multiplier (additive with other headshot bonuses) and -50% recoil (recoil not modelled). Weak Point kills follow the Weak point hits setting.",
+                    jsn(n("dur")),
+                    r100(n("headshotBonus")),
+                    max = jsn(max)
+                )
+            } else {
+                let rl = n("rl");
+                let passive = if rl != 0.0 {
+                    format!("; passive +{}% reload speed", r100(rl))
+                } else {
+                    "; the passive reload bonus needs max rank".to_string()
+                };
+                format!(
+                    "+{pct}% damage per kill stack (up to {max} stacks = +{total}%), {} s timer and decay one at a time{passive}",
+                    jsn(n("dur")),
+                    max = jsn(max)
+                )
+            }
+        }
+        _ => format!("No single-target damage effect."),
+    }
+}
+
+/// Web `exilusOptions(w, entry)`.
+pub fn exilus_options(cat: &WebCatalog, w: &WebWeapon, entry: &Value) -> Vec<Value> {
+    cat.family_mods(&family_for(w))
+        .iter()
+        .filter(|m| m.get("exilus") == Some(&Value::Bool(true)) && applicable(m, entry))
+        .cloned()
+        .collect()
+}
+
+/// Web `exilusInfo(m)`.
+pub fn exilus_info(m: Option<&Value>) -> String {
+    match m {
+        Some(m) => {
+            let note = get_str(m, "note").unwrap_or("");
+            if note.is_empty() {
+                "Utility mod.".to_string()
+            } else {
+                note.to_string()
+            }
+        }
+        None => String::new(),
+    }
 }
 
 /// Web `isAdversaryWeapon(name)`.

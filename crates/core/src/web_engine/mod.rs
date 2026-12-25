@@ -32,14 +32,14 @@ pub use fight::{
 pub use marginal::{
     MarginalEstimate, MarginalProgress, MarginalRunOutput, MarginalStudyOptions, MarginalVariant,
     PairedGain, SteadySummary, marginal_tolerance, paired_gain, run_marginal_study,
-    run_marginal_study_with, steady_summary,
+    run_marginal_study_exact, run_marginal_study_with, steady_summary,
 };
 pub use model::{
     BuildAnalysis, BuildContext, BuildOpts, BuildResult, BuildState, EnemyConfig, ExhaustiveInfo,
-    ExhaustiveProgress, RivenState, WebWeapon, analyze, apply_incarnon, cache_key, conflicts,
-    context, current_arcane, current_enemy, elem_count, finish, forced_mod_choices,
-    forced_mod_options, fx_text, optimize, optimize_default, riven_mod, run_exhaustive,
-    run_exhaustive_with, set_summary, without,
+    ExhaustiveProgress, RivenState, WebWeapon, analyze, apply_incarnon, arcane_info, cache_key,
+    conflicts, context, current_arcane, current_enemy, elem_count, exilus_info, exilus_options,
+    finish, forced_mod_choices, forced_mod_options, fx_text, optimize, optimize_default, riven_mod,
+    run_exhaustive, run_exhaustive_with, set_summary, without,
 };
 pub use precision::{
     McCandidate, McRaceOptions, McResult, McStats, horizon_for_rate, horizon_for_rate_with,
