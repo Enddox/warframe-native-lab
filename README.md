@@ -8,6 +8,7 @@ Aplicación de escritorio **100% Rust** para consultar armas de Warframe, optimi
 
 ## Qué incluye
 
+- **Inicio**: landing con estadísticas del dataset y accesos rápidos a las herramientas.
 - **Catálogo completo**: 623 armas (202 primarias, 157 secundarias, 264 melee), búsqueda, filtros por slot, tabla de estadísticas, modos de ataque, enlaces a wiki y lanzamiento directo a Build o Comparador de Rivens.
 - **Build optimizer**:
   - Selector de arma, slot y modo de ataque.
