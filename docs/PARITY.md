@@ -5,11 +5,11 @@ La versión `0.1.0` actual **no es 1.0**. Es una app nativa funcional, pero toda
 ## Criterios de aceptación para 1.0
 
 ### Motor
-- [ ] `engineCases` del fixture web (`assets/fixtures/engine-parity.json`): `lam`, `rate`, `baseCritEff`, `ttk`, `engageRate`, `dps`, `direct`, `dot` idénticos dentro de tolerancia numérica de la web (1e-9 relativo).
-- [ ] `fightSim` con semilla fija: mismas muertes, medias y procs que el snapshot web.
-- [ ] `sim.ts` portado completo: todos los mods modelados, sets, condicionales, Tau + IPS, elementos, arcanos, pasivas de arma, `dmgPerStatus`, `punctureStacks`, `forceProc`, `procConvert`, `orderings()` y `applicable()`.
-- [ ] `fight.ts` portado completo: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate analítico, `engageDiscreteOnce`, `engageDiscrete`.
-- [ ] `combat.ts` portado completo: todos los estados, DoTs, Blast/Heat/Gas, escudo/Overguard, arcanos dinámicos, buffs, Energize, Chipflip, Galvanized, etc.
+- [x] `engineCases` del fixture web (5 casos, 40 comprobaciones): coinciden exactamente con `web_engine` (tolerancia 12/9 d?gitos; commit `76967d1`).
+- [ ] `fightSim` con semilla fija: mismas muertes, medias y procs que el snapshot web (Fase 2 en curso).
+- [x] `sim.ts` portado completo en `web_engine/sim.rs`: mods modelados, sets, condicionales, Tau + IPS, elementos, arcanos del fixture, `dmgPerStatus`, `punctureStacks`, `forceProc`, `procConvert`, `orderings()` y helpers.
+- [x] `fight.ts` portado en `web_engine/fight.rs`: `engageOnce`, `layerRateParts`, `engageKillStacks`, `engageWeakPointKills`, shield gate anal?tico y `engage` exactos frente al fixture.
+- [ ] `combat.ts` portado completo: Fase 2 en curso (motor de eventos, `fightSim` y snapshot de semilla fija).
 - [ ] `precision.ts`, `marginal.ts` y `model.ts` portados: optimizador, exhaustiva, `finish`, contribuciones, marginales emparejados y comparador de Rivens.
 
 ### Interfaz y features

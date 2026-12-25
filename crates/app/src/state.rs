@@ -15,6 +15,7 @@ pub enum Page {
     Riven,
     Library,
     Info,
+    Changelog,
 }
 
 impl Page {
@@ -25,6 +26,7 @@ impl Page {
             Self::Riven => "Comparar Rivens",
             Self::Library => "Biblioteca",
             Self::Info => "Info / Modelo",
+            Self::Changelog => "Cambios",
         }
     }
 }

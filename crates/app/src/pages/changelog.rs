@@ -1,0 +1,67 @@
+use eframe::egui::{self, RichText};
+
+use crate::app::WarframeApp;
+use crate::theme::{CYAN, GOLD, MUTED, TEXT};
+use crate::widgets::{badge, card};
+
+struct Entry {
+    version: &'static str,
+    date: &'static str,
+    title: &'static str,
+    body: &'static [&'static str],
+}
+
+const ENTRIES: &[Entry] = &[
+    Entry {
+        version: "0.1.0",
+        date: "25 dic 2026",
+        title: "Primera app nativa Rust",
+        body: &[
+            "Catálogo de 623 armas, Build optimizer, Comparador de Rivens, Biblioteca de mods/arcanos e Info.",
+            "Motor Rust nativo con analítico, eventos deterministas/estocásticos, optimizador por haz + Monte Carlo y búsqueda exhaustiva.",
+            "Datos verificados del 21-dic-2026 embebidos; UI egui/eframe 0.36 con tema oscuro y persistencia.",
+            "Tests del motor: 9. Verificación manual con capturas reales.",
+        ],
+    },
+    Entry {
+        version: "paridad",
+        date: "25 dic 2026",
+        title: "Camino a 1.0",
+        body: &[
+            "Port exacto de sim.ts y fight.ts en web_engine (40/40 comprobaciones contra el fixture).",
+            "Fase 2 en curso: port exacto de combat.ts y fightSim con semilla fija.",
+            "Pendiente: optimizador/marginales exactos, integración total en la UI y features restantes.",
+        ],
+    },
+];
+
+pub fn show(_app: &mut WarframeApp, ui: &mut egui::Ui) {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.heading(
+                RichText::new("Cambios de la app nativa")
+                    .size(24.0)
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new("Historial de versiones y estado del camino a 1.0").color(MUTED),
+            );
+            ui.add_space(10.0);
+            for e in ENTRIES {
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        badge(ui, e.version, GOLD);
+                        ui.label(RichText::new(e.title).size(17.0).strong().color(CYAN));
+                        ui.label(RichText::new(e.date).size(11.5).color(MUTED));
+                    });
+                    ui.add_space(4.0);
+                    for line in e.body {
+                        ui.label(RichText::new(format!("• {line}")).color(TEXT));
+                    }
+                });
+                ui.add_space(8.0);
+            }
+        });
+}

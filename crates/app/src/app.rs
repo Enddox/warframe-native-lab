@@ -299,6 +299,7 @@ impl eframe::App for WarframeApp {
                     Page::Riven,
                     Page::Library,
                     Page::Info,
+                    Page::Changelog,
                 ] {
                     if ui
                         .selectable_label(self.page == page, page.label())
@@ -366,6 +367,7 @@ impl eframe::App for WarframeApp {
                 Page::Riven => pages::riven::show(self, ui),
                 Page::Library => pages::library::show(self, ui),
                 Page::Info => pages::info::show(self, ui),
+                Page::Changelog => pages::changelog::show(self, ui),
             }
         });
 
