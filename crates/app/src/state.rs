@@ -68,6 +68,8 @@ pub struct BuildForm {
     pub weapon_slot: Slot,
     pub weapon_name: String,
     pub attack_index: usize,
+    /// Optimisation objective key: `"dps"` (TTK), `"shot"` (full-stack shot) or `"shot_cold"`.
+    pub goal: String,
     pub enemy: FormEnemyConfig,
     pub arcane_name: String,
     pub exilus_name: String,
@@ -94,6 +96,7 @@ impl Default for BuildForm {
             weapon_slot: Slot::Primary,
             weapon_name: "Strun Wraith".to_owned(),
             attack_index: 0,
+            goal: model::GOAL_DPS.to_owned(),
             enemy: default_enemy(),
             arcane_name: String::new(),
             exilus_name: String::new(),
@@ -137,6 +140,22 @@ fn default_enemy() -> FormEnemyConfig {
 }
 
 /// Builds an enemy config from an `enemies.json` preset entry, keeping the scenario flags.
+pub fn goal_label(goal: &str) -> &'static str {
+    match model::goal_kind(goal) {
+        model::GoalKind::Ttk => "Fastest kill (TTK)",
+        model::GoalKind::ShotFull => "Daño por disparo · stacks completos",
+        model::GoalKind::ShotCold => "Primer disparo en frío",
+    }
+}
+
+pub fn normalize_goal(goal: &str) -> String {
+    match model::goal_kind(goal) {
+        model::GoalKind::Ttk => model::GOAL_DPS.to_owned(),
+        model::GoalKind::ShotFull => model::GOAL_SHOT.to_owned(),
+        model::GoalKind::ShotCold => model::GOAL_SHOT_COLD.to_owned(),
+    }
+}
+
 pub fn enemy_from_preset(
     preset: &Value,
     idx: usize,
@@ -279,6 +298,7 @@ impl BuildForm {
             i64::from(self.incarnon[2]),
         ];
         state.t = self.t;
+        state.goal = normalize_goal(&self.goal);
         state.reload = self.reload;
         state.auto_arc = self.auto_arc;
         state.auto_elem = self.auto_elem;
@@ -685,8 +705,8 @@ where
                 let mut env = json!({});
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
-                if r.built.ev.rate > best_rate {
-                    best_rate = r.built.ev.rate;
+                if model::score_better(r.built.score, best_rate) {
+                    best_rate = r.built.score;
                     best = Some((r, el.to_owned()));
                 }
             }
@@ -711,8 +731,8 @@ where
                 let mut env = json!({});
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
-                let rate = r.built.ev.rate;
-                if rate > best_rate {
+                let rate = r.built.score;
+                if model::score_better(rate, best_rate) {
                     best_rate = rate;
                     best = Some((r, name));
                 }
@@ -963,6 +983,8 @@ impl RivenPageState {
 #[serde(default)]
 pub struct RankingForm {
     pub mode: RankingMode,
+    /// Optimisation objective key: `"dps"` (TTK), `"shot"` (full-stack shot) or `"shot_cold"`.
+    pub goal: String,
     pub weapon_slot: Slot,
     pub weapon_name: String,
     pub attack_index: usize,
@@ -996,6 +1018,7 @@ impl Default for RankingForm {
     fn default() -> Self {
         Self {
             mode: RankingMode::WithBuild,
+            goal: model::GOAL_DPS.to_owned(),
             weapon_slot: Slot::Primary,
             weapon_name: "Strun Wraith".to_owned(),
             attack_index: 0,
@@ -1073,6 +1096,7 @@ impl RankingForm {
         let mut state = BuildState::default();
         state.w = Some(weapon.clone());
         state.idx = idx;
+        state.goal = normalize_goal(&self.goal);
         state.t = 60.0;
         state.reload = self.reload;
         state.cond = self.cond;
@@ -1250,6 +1274,41 @@ mod tests {
         assert_eq!(rk.enemy.name, "Lancer");
         assert_eq!(rk.enemy.faction, "Grineer");
         assert!(rk.enemy.preset.is_some());
+    }
+
+    #[test]
+    fn forms_map_goal_selection() {
+        let cat = catalog().expect("catalog");
+        let mut bf = BuildForm::default();
+        bf.ensure_weapon(cat);
+        assert_eq!(bf.goal, model::GOAL_DPS);
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_DPS);
+        bf.goal = model::GOAL_SHOT.into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_SHOT);
+        bf.goal = model::GOAL_SHOT_COLD.into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_SHOT_COLD);
+        bf.goal = "basura".into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_DPS);
+
+        let mut rf = RankingForm::default();
+        rf.ensure_weapon(cat);
+        assert_eq!(rf.goal, model::GOAL_DPS);
+        rf.goal = model::GOAL_SHOT_COLD.into();
+        let (_, st) = rf.to_ranking_state(cat).unwrap();
+        assert_eq!(st.goal, model::GOAL_SHOT_COLD);
+        rf.goal = model::GOAL_SHOT.into();
+        let (_, st) = rf.to_ranking_state(cat).unwrap();
+        assert_eq!(st.goal, model::GOAL_SHOT);
+        assert_eq!(
+            goal_label(model::GOAL_SHOT),
+            "Daño por disparo · stacks completos"
+        );
+        assert_eq!(goal_label(model::GOAL_SHOT_COLD), "Primer disparo en frío");
+        assert_eq!(goal_label(model::GOAL_DPS), "Fastest kill (TTK)");
     }
 
     #[test]

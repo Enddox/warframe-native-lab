@@ -42,7 +42,9 @@
 use crate::web_engine::WebCatalog;
 use crate::web_engine::combat::{DiscreteResult, FightSimResult, engage_discrete, fight_sim};
 use crate::web_engine::enemy;
-use crate::web_engine::fight::{EngageResult, engage};
+use crate::web_engine::fight::{
+    EngageResult, ShotDamage, engage, shot_damage_cold, shot_damage_full,
+};
 use crate::web_engine::precision::{
     McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
 };
@@ -58,6 +60,11 @@ use std::time::{Duration, Instant};
 pub const SLOT_COUNT: usize = 8;
 pub const MAX_ELEMENTS: usize = 4;
 pub const GOAL_DPS: &str = "dps";
+/// Objective: direct damage of one trigger pull with full stacks (conditional mods, enemy
+/// debuffs and arcane stacks at maximum; no DoTs, fire rate, reload or ammo).
+pub const GOAL_SHOT: &str = "shot";
+/// Objective: direct damage of the first trigger pull from a cold start (no stacks anywhere).
+pub const GOAL_SHOT_COLD: &str = "shot_cold";
 pub const TIMES: [f64; 4] = [30.0, 60.0, 120.0, 300.0];
 
 pub const ARC_KINSHIP_MAX_BUFFS: i64 = 99;
@@ -158,13 +165,48 @@ const MELEE_INCARNON: [&str; 18] = [
     "Thalys",
 ];
 
-/// Web `GOALS`: only Fastest kill remains.
+/// Optimisation objective for the build optimizer and the Riven ranking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoalKind {
+    /// Fastest kill: maximize `rate = 1 / TTK`.
+    Ttk,
+    /// Direct damage per trigger pull with full stacks.
+    ShotFull,
+    /// Direct damage of the first trigger pull from a cold start.
+    ShotCold,
+}
+
+/// Maps a goal key (`"dps"`, `"shot"`, `"shot_cold"`) to its objective kind.
+pub fn goal_kind(goal: &str) -> GoalKind {
+    match goal {
+        GOAL_SHOT => GoalKind::ShotFull,
+        GOAL_SHOT_COLD => GoalKind::ShotCold,
+        _ => GoalKind::Ttk,
+    }
+}
+
+/// Web `GOALS`: fastest kill (TTK) plus the two single-shot damage objectives.
 pub fn goals() -> Vec<(&'static str, &'static str, &'static str)> {
-    vec![(
-        "dps",
-        "Fastest kill",
-        "Shortest time to kill the chosen enemy, counting every status effect.",
-    )]
+    vec![
+        (
+            GOAL_DPS,
+            "Fastest kill (TTK)",
+            "Menor tiempo de muerte del enemigo elegido contando todos los efectos de estado.",
+        ),
+        (
+            GOAL_SHOT,
+            "Daño por disparo · stacks completos",
+            "Daño directo esperado de un disparo con mods condicionales, arcanos de stacks y \
+             estados del objetivo al máximo; sin DoTs, cadencia, recarga ni munición.",
+        ),
+        (
+            GOAL_SHOT_COLD,
+            "Primer disparo en frío",
+            "Daño directo esperado del primer disparo desde cero: sin estados en el objetivo ni \
+             bonos condicionales por muerte, puntería o acumulación; sin DoTs, cadencia, \
+             recarga ni munición.",
+        ),
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -565,6 +607,12 @@ pub struct BuildResult {
     pub shield_mech: bool,
     /// Requested simulation duration from the state (`ctx.t`).
     pub t: f64,
+    /// Optimisation objective key (`"dps"`, `"shot"`, `"shot_cold"`).
+    pub goal: String,
+    /// Direct damage of one trigger pull with full stacks (chosen build).
+    pub shot_full: ShotDamage,
+    /// Direct damage of the first trigger pull from a cold start (chosen build).
+    pub shot_cold: ShotDamage,
 }
 
 /// Results requested by the native UI after a build is chosen.
@@ -1990,15 +2038,12 @@ fn cmp_rate(a: f64, b: f64) -> std::cmp::Ordering {
     }
 }
 
-/// Web `fight.evaluateBuild(base, mods, enemy, env, goal, opts)`.
-pub fn evaluate_build(
-    base: &PreparedBase,
-    mods: &[Value],
-    enemy: &Value,
-    env: &Value,
-    goal: &str,
-    opts: &Value,
-) -> BestBuild {
+/// Whether `a` is strictly better than `b` for any goal score (same tolerance as the optimizer).
+pub fn score_better(a: f64, b: f64) -> bool {
+    better_rate(a, b)
+}
+
+fn opts_with_enemy(opts: &Value, enemy: &Value) -> Value {
     let mut o2 = opts.clone();
     if let Some(m) = o2.as_object_mut() {
         m.insert(
@@ -2010,36 +2055,265 @@ pub fn evaluate_build(
             enemy.get("weakMult").cloned().unwrap_or(Value::from(3.0)),
         );
     }
-    let mut best: Option<BestBuild> = None;
+    o2
+}
+
+/// Strips the stack/conditional part of a mod for the cold first-shot profile while keeping
+/// its unconditional (always active) bonus. Galvanized mods keep their base value; any other
+/// conditional mod is inactive before its condition is met.
+fn cold_mod(m: &Value) -> Value {
+    if m.get("conditional").and_then(Value::as_bool) != Some(true) {
+        return m.clone();
+    }
+    let mut c = m.clone();
+    let name = get_str(m, "name").unwrap_or("");
+    let set = |c: &mut Value, key: &str, val: Option<f64>| {
+        if let Some(o) = c.as_object_mut() {
+            match val {
+                Some(v) => {
+                    o.insert(key.to_string(), Value::from(v));
+                }
+                None => {
+                    o.remove(key);
+                }
+            }
+        }
+    };
+    match name {
+        "Galvanized Chamber" => set(&mut c, "ms", Some(0.8)),
+        "Galvanized Hell" => set(&mut c, "ms", Some(1.1)),
+        "Galvanized Diffusion" => set(&mut c, "ms", Some(1.1)),
+        "Galvanized Scope" | "Galvanized Crosshairs" => set(&mut c, "cc", Some(1.2)),
+        "Galvanized Steel" => set(&mut c, "cd", None),
+        "Galvanized Elementalist" => set(&mut c, "sc", Some(0.8)),
+        "Galvanized Shot" | "Galvanized Aptitude" | "Galvanized Savvy" => {
+            set(&mut c, "dmgPerStatus", None)
+        }
+        _ => {
+            if let Some(o) = c.as_object_mut() {
+                for k in [
+                    "dmg",
+                    "cc",
+                    "cd",
+                    "ms",
+                    "sc",
+                    "fr",
+                    "frBow",
+                    "rl",
+                    "mag",
+                    "sdmg",
+                    "dmgPerStatus",
+                    "elem",
+                    "element",
+                    "fdmg",
+                    "wpd",
+                    "wpcc",
+                    "impact",
+                    "puncture",
+                    "slash",
+                    "dur",
+                    "flatBase",
+                    "punctureStacks",
+                    "procConvert",
+                    "forceProc",
+                ] {
+                    o.remove(k);
+                }
+            }
+        }
+    }
+    c
+}
+
+/// Cold-start options: conditionals off (no Gladiator set stacks) and stack/on-hit arcane kinds
+/// removed. Explicit arcane-slot toggles chosen by the user (energy, buffs, etc.) are kept.
+fn cold_opts(o2: &Value) -> Value {
+    let mut v = o2.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("cond".to_string(), Value::Bool(false));
+        let kind = o
+            .get("arcane")
+            .and_then(|a| a.get("kind"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if matches!(
+            kind.as_str(),
+            "killStacks"
+                | "critStacks"
+                | "flareStacks"
+                | "procStacks"
+                | "crux"
+                | "chipflip"
+                | "nextShotWeak"
+                | "encumber"
+                | "randomStatus"
+                | "punctureCold"
+                | "flatOnProc"
+                | "ammoEfficiency"
+                | "conditionalReload"
+        ) {
+            o.insert("arcane".to_string(), Value::Null);
+        }
+    }
+    v
+}
+
+fn configure_cold(base: &PreparedBase, ord: &[Value], o2: &Value) -> Config {
+    let cold: Vec<Value> = ord.iter().map(cold_mod).collect();
+    let copts = cold_opts(o2);
+    configure(base, &cold, &copts)
+}
+
+fn score_ordering(
+    base: &PreparedBase,
+    ord: &[Value],
+    enemy: &Value,
+    env: &Value,
+    kind: GoalKind,
+    o2: &Value,
+) -> f64 {
+    match kind {
+        GoalKind::Ttk => {
+            let cfg = configure(base, ord, o2);
+            engage(&cfg, enemy, env).rate
+        }
+        GoalKind::ShotFull => {
+            let cfg = configure(base, ord, o2);
+            shot_damage_full(&cfg, enemy).effective(enemy)
+        }
+        GoalKind::ShotCold => {
+            let cfg = configure_cold(base, ord, o2);
+            shot_damage_cold(&cfg, enemy).effective(enemy)
+        }
+    }
+}
+
+/// Objective value of a fixed set of mods for any goal (best element ordering). For TTK it is
+/// `rate = 1 / TTK`; for the shot goals it is the effective damage of one trigger pull against
+/// the enemy's current outer layer.
+pub fn score_for_goal(
+    base: &PreparedBase,
+    mods: &[Value],
+    enemy: &Value,
+    env: &Value,
+    goal: &str,
+    opts: &Value,
+) -> f64 {
+    let o2 = opts_with_enemy(opts, enemy);
+    let kind = goal_kind(goal);
+    let mut best: Option<f64> = None;
     for ord in orderings(mods, Some(base)) {
-        let cfg = configure(base, &ord, &o2);
-        let ev = engage(&cfg, enemy, env);
-        let sc = ev.rate;
-        let is_better = match &best {
+        let sc = score_ordering(base, &ord, enemy, env, kind, &o2);
+        let is_better = match best {
             None => true,
-            Some(b) => better_rate(sc, b.score),
+            Some(b) => better_rate(sc, b),
         };
         if is_better {
-            best = Some(BestBuild {
+            best = Some(sc);
+        }
+    }
+    best.unwrap_or(0.0)
+}
+
+/// Direct damage of one trigger pull for a fixed set of mods (best element ordering) under a
+/// shot goal. `GOAL_SHOT_COLD` uses the cold first shot; any other goal falls back to the
+/// full-stack profile.
+pub fn evaluate_shot(
+    base: &PreparedBase,
+    mods: &[Value],
+    enemy: &Value,
+    goal: &str,
+    opts: &Value,
+) -> ShotDamage {
+    let o2 = opts_with_enemy(opts, enemy);
+    let cold = goal_kind(goal) == GoalKind::ShotCold;
+    let mut best: Option<ShotDamage> = None;
+    let mut best_score = f64::NEG_INFINITY;
+    for ord in orderings(mods, Some(base)) {
+        let d = if cold {
+            let cfg = configure_cold(base, &ord, &o2);
+            shot_damage_cold(&cfg, enemy)
+        } else {
+            let cfg = configure(base, &ord, &o2);
+            shot_damage_full(&cfg, enemy)
+        };
+        let sc = d.effective(enemy);
+        if best.is_none() || sc > best_score {
+            best_score = sc;
+            best = Some(d);
+        }
+    }
+    best.unwrap_or_default()
+}
+
+/// Web `fight.evaluateBuild(base, mods, enemy, env, goal, opts)`.
+///
+/// `score` is the objective value for `goal`: `rate = 1 / TTK` for the TTK goal, or the
+/// effective damage of one trigger pull for the shot goals. `cfg` and `ev` always describe
+/// the chosen build under the standard full-stack analytic engine (useful as reference/display
+/// even when the goal is a shot objective).
+pub fn evaluate_build(
+    base: &PreparedBase,
+    mods: &[Value],
+    enemy: &Value,
+    env: &Value,
+    goal: &str,
+    opts: &Value,
+) -> BestBuild {
+    let o2 = opts_with_enemy(opts, enemy);
+    let kind = goal_kind(goal);
+    if kind == GoalKind::Ttk {
+        let mut best: Option<BestBuild> = None;
+        for ord in orderings(mods, Some(base)) {
+            let cfg = configure(base, &ord, &o2);
+            let ev = engage(&cfg, enemy, env);
+            let sc = ev.rate;
+            let is_better = match &best {
+                None => true,
+                Some(b) => better_rate(sc, b.score),
+            };
+            if is_better {
+                best = Some(BestBuild {
+                    cfg,
+                    ev,
+                    score: sc,
+                    mods: ord,
+                });
+            }
+        }
+        return best.unwrap_or_else(|| {
+            let cfg = configure(base, mods, &o2);
+            let ev = engage(&cfg, enemy, env);
+            let sc = ev.rate;
+            BestBuild {
                 cfg,
                 ev,
                 score: sc,
-                mods: ord,
-            });
+                mods: mods.to_vec(),
+            }
+        });
+    }
+    let mut best: Option<(f64, Vec<Value>)> = None;
+    for ord in orderings(mods, Some(base)) {
+        let sc = score_ordering(base, &ord, enemy, env, kind, &o2);
+        let is_better = match &best {
+            None => true,
+            Some((b, _)) => better_rate(sc, *b),
+        };
+        if is_better {
+            best = Some((sc, ord));
         }
     }
-    let _ = goal;
-    best.unwrap_or_else(|| {
-        let cfg = configure(base, mods, &o2);
-        let ev = engage(&cfg, enemy, env);
-        let sc = ev.rate;
-        BestBuild {
-            cfg,
-            ev,
-            score: sc,
-            mods: mods.to_vec(),
-        }
-    })
+    let (score, ord) = best.unwrap_or_else(|| (0.0, mods.to_vec()));
+    let cfg = configure(base, &ord, &o2);
+    let ev = engage(&cfg, enemy, env);
+    BestBuild {
+        cfg,
+        ev,
+        score,
+        mods: ord,
+    }
 }
 
 fn env_for_context(ctx: &BuildContext) -> Value {
@@ -2100,6 +2374,13 @@ pub fn finish(
         &built.cfg,
         &json!({"armor": armor, "T": 60.0, "steps": 48.0, "detail": true}),
     );
+    let opts_full = opts_with_enemy(&opts, &ctx.enemy);
+    let shot_full = shot_damage_full(&built.cfg, &ctx.enemy);
+    let shot_cold = {
+        let ord = built.mods.clone();
+        let cfg_cold = configure_cold(&ctx.base, &ord, &opts_full);
+        shot_damage_cold(&cfg_cold, &ctx.enemy)
+    };
     BuildResult {
         w: ctx.w.clone(),
         e: ctx.e.clone(),
@@ -2120,6 +2401,9 @@ pub fn finish(
         opts: ctx.opts.clone(),
         shield_mech: ctx.shield_mech,
         t: ctx.t,
+        goal: ctx.goal.clone(),
+        shot_full,
+        shot_cold,
     }
 }
 
@@ -2266,15 +2550,14 @@ impl<'a> Optimizer<'a> {
         };
         let mut all: Vec<Value> = self.fixed.to_vec();
         all.extend(mods.iter().cloned());
-        let sc = evaluate_build(
+        let sc = score_for_goal(
             self.base,
             &all,
             self.enemy,
             &run_env,
             self.goal,
             self.opts_json,
-        )
-        .score;
+        );
         let memo = if coarse {
             &mut self.memo_coarse
         } else {
@@ -2496,8 +2779,19 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         memo_discrete: HashMap::new(),
     };
 
-    let beam_width = if thorough { 48 } else { 20 };
-    let final_width = if thorough { 80 } else { 32 };
+    let shot_goal = goal_kind(&ctx.goal) != GoalKind::Ttk;
+    let beam_width = match (shot_goal, thorough) {
+        (true, true) => 64,
+        (true, false) => 32,
+        (false, true) => 48,
+        (false, false) => 20,
+    };
+    let final_width = match (shot_goal, thorough) {
+        (true, true) => 96,
+        (true, false) => 48,
+        (false, true) => 80,
+        (false, false) => 32,
+    };
 
     // Main beam: keep every single and every pair, then W partial builds per following slot.
     let mut beam: Vec<State> = vec![State {
@@ -2563,7 +2857,14 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         v.sort_by(|a, b| cmp_rate(a.score, b.score));
         v
     };
-    let single_polish = (if thorough { 24 } else { 16 }).min(fine_scored.len());
+    let single_polish = (if shot_goal {
+        if thorough { 32 } else { 24 }
+    } else if thorough {
+        24
+    } else {
+        16
+    })
+    .min(fine_scored.len());
     let fine_keep: Vec<State> = fine_scored.iter().take(single_polish).cloned().collect();
 
     // Single-mod rise/fall polish on every shortlisted finalist.
@@ -2591,65 +2892,76 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         }
     }
 
-    // Precision final: deterministic multi-kill screen + adaptive Monte Carlo race.
-    let mut screen_mods: Vec<Vec<Value>> = polished.iter().map(|c| c.mods.clone()).collect();
-    let mut screened_keys: HashSet<String> = screen_mods
-        .iter()
-        .map(|m| Optimizer::dedupe_key(m))
-        .collect();
-    let extra_stop = fine_scored.len().min(single_polish + 8);
-    if single_polish < extra_stop {
-        for c in fine_scored.iter().take(extra_stop).skip(single_polish) {
-            let k = Optimizer::dedupe_key(&c.mods);
-            if screened_keys.insert(k) {
-                screen_mods.push(c.mods.clone());
-            }
-        }
-    }
-    let mut screen_entries: Vec<DiscEntry> = Vec::new();
-    for m in &screen_mods {
-        screen_entries.extend(opt.discrete_entries(m));
-    }
-    screen_entries.sort_by(|a, b| cmp_rate(a.score, b.score));
-    let mut final_ord: Vec<Value> = if let Some(first) = screen_entries.first() {
-        first.ord.clone()
-    } else {
+    // Precision final: deterministic multi-kill screen + adaptive Monte Carlo race (TTK goal).
+    // Shot goals are exact, instantaneous functions of the configured build, so the best
+    // polished candidate is already the final answer; no simulation is needed.
+    let final_ord: Vec<Value> = if shot_goal {
         let mut v = fixed.to_vec();
         if let Some(p) = polished.first() {
             v.extend(p.mods.iter().cloned());
         }
         v
-    };
-    let mc_k = (if thorough { 12 } else { 8 }).min(screen_entries.len());
-    let picked: Vec<DiscEntry> = screen_entries.iter().take(mc_k).cloned().collect();
-    if !picked.is_empty() {
-        let cands: Vec<McCandidate> = picked
+    } else {
+        let mut screen_mods: Vec<Vec<Value>> = polished.iter().map(|c| c.mods.clone()).collect();
+        let mut screened_keys: HashSet<String> = screen_mods
             .iter()
-            .enumerate()
-            .map(|(i, e)| McCandidate {
-                id: i,
-                cfg: e.cfg.clone(),
-                t: Some(horizon_for_rate(e.ev.rate)),
-            })
+            .map(|m| Optimizer::dedupe_key(m))
             .collect();
-        let race = race_monte_carlo(
-            &cands,
-            &McRaceOptions {
-                enemy: &ctx.enemy,
-                env: Some(&opt.env),
-                initial_runs: Some(24),
-                batch_runs: Some(24),
-                max_runs: Some(192),
-                warmup_kills: Some(5.0),
-                z: Some(2.5),
-                seed: Some(1),
-                t: None,
-            },
-        );
-        if let Some(win) = race.into_iter().find(|r| r.finite && r.samples > 0) {
-            final_ord = picked[win.id].ord.clone();
+        let extra_stop = fine_scored.len().min(single_polish + 8);
+        if single_polish < extra_stop {
+            for c in fine_scored.iter().take(extra_stop).skip(single_polish) {
+                let k = Optimizer::dedupe_key(&c.mods);
+                if screened_keys.insert(k) {
+                    screen_mods.push(c.mods.clone());
+                }
+            }
         }
-    }
+        let mut screen_entries: Vec<DiscEntry> = Vec::new();
+        for m in &screen_mods {
+            screen_entries.extend(opt.discrete_entries(m));
+        }
+        screen_entries.sort_by(|a, b| cmp_rate(a.score, b.score));
+        let mut final_ord: Vec<Value> = if let Some(first) = screen_entries.first() {
+            first.ord.clone()
+        } else {
+            let mut v = fixed.to_vec();
+            if let Some(p) = polished.first() {
+                v.extend(p.mods.iter().cloned());
+            }
+            v
+        };
+        let mc_k = (if thorough { 12 } else { 8 }).min(screen_entries.len());
+        let picked: Vec<DiscEntry> = screen_entries.iter().take(mc_k).cloned().collect();
+        if !picked.is_empty() {
+            let cands: Vec<McCandidate> = picked
+                .iter()
+                .enumerate()
+                .map(|(i, e)| McCandidate {
+                    id: i,
+                    cfg: e.cfg.clone(),
+                    t: Some(horizon_for_rate(e.ev.rate)),
+                })
+                .collect();
+            let race = race_monte_carlo(
+                &cands,
+                &McRaceOptions {
+                    enemy: &ctx.enemy,
+                    env: Some(&opt.env),
+                    initial_runs: Some(24),
+                    batch_runs: Some(24),
+                    max_runs: Some(192),
+                    warmup_kills: Some(5.0),
+                    z: Some(2.5),
+                    seed: Some(1),
+                    t: None,
+                },
+            );
+            if let Some(win) = race.into_iter().find(|r| r.finite && r.samples > 0) {
+                final_ord = picked[win.id].ord.clone();
+            }
+        }
+        final_ord
+    };
     let final_free: Vec<Value> = final_ord
         .into_iter()
         .filter(|m| !fixed.iter().any(|f| mod_name(f) == mod_name(m)))

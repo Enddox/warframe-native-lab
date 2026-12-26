@@ -15,7 +15,7 @@ use warframe_core::web_engine::{WebCatalog, calc_entry, dynamic_buff_report};
 use crate::app::WarframeApp;
 use crate::state::{
     BuildForm, BuildOutcome, budget_from_number, exilus_names, faction_stat_note,
-    forced_mod_options_for, mod_note, riven_state_from_stats,
+    forced_mod_options_for, goal_label, mod_note, riven_state_from_stats,
 };
 use crate::theme::{ACCENT, BORDER, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
@@ -409,7 +409,8 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                     RichText::new(
                         "Kuva / Coda / Tenet: +25–60% de un elemento según el daño base; se usa \
                          el máximo 60%. Con «Progenitor automático» se prueban los 7 elementos y \
-                         se elige el de mayor velocidad de muerte (no ejecuta búsqueda exhaustiva).",
+                         se elige el de mayor puntuación del objetivo elegido (no ejecuta \
+                         búsqueda exhaustiva).",
                     )
                     .size(11.0)
                     .color(MUTED),
@@ -475,6 +476,41 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 app.build.result = None;
             }
         }
+    });
+    ui.add_space(8.0);
+
+    card(ui, |ui| {
+        ui.label(
+            RichText::new("Objetivo del optimizador")
+                .size(15.0)
+                .strong()
+                .color(GOLD),
+        );
+        ui.add_space(2.0);
+        let goal_opts = model::goals();
+        ui.horizontal_wrapped(|ui| {
+            for (key, label, _) in &goal_opts {
+                if ui.selectable_label(form.goal == *key, *label).clicked() && form.goal != *key {
+                    form.goal = (*key).to_owned();
+                    app.build.result = None;
+                }
+            }
+        });
+        if let Some((_, _, desc)) = goal_opts.iter().find(|(k, _, _)| *k == form.goal) {
+            ui.label(RichText::new(*desc).size(11.0).color(MUTED));
+        }
+        ui.label(
+            RichText::new(
+                "TTK maximiza las muertes por segundo (1/TTK). Los objetivos de disparo \
+                 maximizan el daño directo efectivo de un disparo contra la capa actual del \
+                 objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin DoTs, \
+                 cadencia, recarga ni munición: «stacks completos» cuenta todos los estados del \
+                 objetivo y bonos condicionales al máximo; «primer disparo en frío» no cuenta \
+                 ningún stack.",
+            )
+            .size(10.5)
+            .color(MUTED),
+        );
     });
     ui.add_space(8.0);
 
@@ -1227,6 +1263,7 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
         if res.shield_mech {
             badge(ui, "Shield gate ON", ACCENT);
         }
+        badge(ui, goal_label(&res.goal), CYAN);
     });
     ui.add_space(4.0);
     // Tile grid adapts to the result column width (3 columns on wide windows, 2/1 on narrow
@@ -1260,6 +1297,44 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
                 stat_tile(ui, label, value, *color);
             }
         });
+    }
+    let goal_kind = model::goal_kind(&res.goal);
+    if goal_kind != model::GoalKind::Ttk {
+        let sf = res.shot_full.effective(&res.enemy);
+        let sc = res.shot_cold.effective(&res.enemy);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            stat_tile(
+                ui,
+                "Daño/disparo · stacks completos",
+                &fmt_num(sf, 0),
+                if goal_kind == model::GoalKind::ShotFull {
+                    GREEN
+                } else {
+                    TEXT
+                },
+            );
+            stat_tile(
+                ui,
+                "Primer disparo en frío",
+                &fmt_num(sc, 0),
+                if goal_kind == model::GoalKind::ShotCold {
+                    GREEN
+                } else {
+                    TEXT
+                },
+            );
+        });
+        ui.label(
+            RichText::new(format!(
+                "Optimizado para «{}»: daño directo efectivo de un disparo contra la capa \
+                 actual del objetivo. El DPS/TTK y la simulación de abajo son referencia del \
+                 mismo build; el estudio marginal mide % DPS (TTK) y no el objetivo de disparo.",
+                goal_label(&res.goal)
+            ))
+            .size(10.5)
+            .color(MUTED),
+        );
     }
     ui.add_space(6.0);
 

@@ -314,6 +314,160 @@ pub fn layer_rates(
     }
 }
 
+/* ---------- single-shot damage (goals: full stacks / cold first shot) ---------- */
+
+/// Expected direct damage of ONE trigger pull (all pellets, expected crit, weak-point and
+/// faction multipliers) after enemy type/armor modifiers, split by enemy layer. Excludes DoT
+/// ticks, fire rate, reload and ammo.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ShotDamage {
+    /// Damage against Overguard (all damage types).
+    pub overguard: f64,
+    /// Damage against Shields (non-Toxin hits).
+    pub shield: f64,
+    /// Toxin damage that bypasses Shields and hits Health after armor.
+    pub health_tox: f64,
+    /// Non-Toxin damage against Health after armor (only applies once Shields are down).
+    pub health: f64,
+    /// Raw typed damage of the shot before enemy modifiers.
+    pub raw: f64,
+}
+
+impl ShotDamage {
+    /// Total Health damage of one trigger pull after armor.
+    pub fn health_total(&self) -> f64 {
+        self.health_tox + self.health
+    }
+
+    /// Effective damage of one trigger pull against the enemy's current outer layer:
+    /// Overguard if present, else Shields (+ Toxin bypass to Health), else Health.
+    pub fn effective(&self, enemy: &Value) -> f64 {
+        if sim::get_num(enemy, "overguard") > 0.0 {
+            self.overguard
+        } else if sim::get_num(enemy, "shield") > 0.0 {
+            self.shield + self.health_tox
+        } else {
+            self.health_total()
+        }
+    }
+}
+
+/// Steady-state horizon for the "full stacks" shot: longer than any status or stack duration
+/// in the engine, so every ramping stack is saturated.
+pub const SHOT_STEADY_T: f64 = 3600.0;
+
+fn shot_direct_layers(
+    cfg: &Config,
+    enemy: &Value,
+    st: &FightState,
+    pellets: f64,
+    f: f64,
+    out_mult: f64,
+) -> ShotDamage {
+    let surge_mult = cfg.arc_surge_mult;
+    let fortifier_mult = cfg.arc_fortifier.as_ref().map(|f| f.mult).unwrap_or(1.0);
+    let mut d = ShotDamage::default();
+    for i in 0..18 {
+        if !(cfg.a[i] > 0.0) {
+            continue;
+        }
+        let raw = pellets * cfg.a[i] * f * st.crit_direct * cfg.fm;
+        if !(raw > 0.0) {
+            continue;
+        }
+        let raw = raw * surge_mult * out_mult;
+        let ty = sim::TYPES[i];
+        let m = enemy_mod(enemy, ty);
+        d.raw += raw;
+        d.overguard += raw * st.mag_e * fortifier_mult;
+        let h = raw * m * st.arm_e * st.viral_e;
+        if ty == "Toxin" {
+            d.health_tox += h;
+        } else {
+            d.shield += raw * m * st.mag_e;
+            d.health += h;
+        }
+    }
+    d
+}
+
+/// Direct damage of one trigger pull with every stack at maximum: target debuffs (Viral,
+/// Corrosive strip, Heat, Cold, Puncture, unique statuses for Galvanized Shot/Aptitude), full
+/// kill-stack arcanes and the full-stack mod values baked into `cfg`. No DoT ticks.
+pub fn shot_damage_full(cfg: &Config, enemy: &Value) -> ShotDamage {
+    let st = state_at(cfg, enemy, SHOT_STEADY_T);
+    let n = cfg.arc.as_ref().map(|a| a.max).unwrap_or(0.0);
+    let out_mult = cfg.arc_output_mult
+        * if let Some(fm) = cfg.arc_frozen_mult {
+            1.0 + (fm - 1.0) * st.frozen_prob
+        } else {
+            1.0
+        };
+    let shiver_bonus = cfg
+        .arc_shiver
+        .as_ref()
+        .map(|sh| sh.per * st.cold_stacks)
+        .unwrap_or(0.0);
+    let flare_bonus = if cfg.arc_flare.is_some() {
+        cfg.arc_flare_pct
+    } else {
+        0.0
+    };
+    let mult_shiver = match &cfg.arc_shiver {
+        Some(sh) if sh.mult => shiver_bonus,
+        _ => 0.0,
+    };
+    let additive = cfg.arc.as_ref().map(|a| a.per * n).unwrap_or(0.0)
+        + (match &cfg.arc_shiver {
+            Some(sh) if !sh.mult => shiver_bonus,
+            _ => 0.0,
+        })
+        + flare_bonus
+        + cfg.arc_plated.as_ref().map(|p| p.avg).unwrap_or(0.0);
+    let f = if cfg.sum_a > 0.0 {
+        ((cfg.sum_a + cfg.b0 * (cfg.gs * st.u + additive)) / cfg.sum_a) * (1.0 + mult_shiver)
+    } else {
+        1.0
+    };
+    shot_direct_layers(cfg, enemy, &st, cfg.p_pellets, f, out_mult)
+}
+
+/// Target/player state of the very first trigger pull from a cold start: no statuses or debuff
+/// stacks on the target and no arcane crit stacks.
+fn cold_state(cfg: &Config, enemy: &Value) -> FightState {
+    let vig = cfg.vig_p;
+    let crit_body = 1.0 + (cfg.cc + vig * sim::hit_crit_prob(cfg.cc, None)) * (cfg.cm - 1.0);
+    let crit_wp = 1.0 + (cfg.cc_wp + vig * sim::hit_crit_prob(cfg.cc_wp, None)) * (cfg.cm - 1.0);
+    let r = cfg.weak_rate;
+    FightState {
+        crit_e: (1.0 - r) * crit_body + r * crit_wp,
+        crit_direct: (1.0 - r) * crit_body + r * cfg.wp_mult * crit_wp,
+        viral_e: 1.0,
+        mag_e: 1.0,
+        arm_e: sim::armor_expect(sim::get_num(enemy, "armor"), 0.0, 0.0),
+        u: 0.0,
+        e_pun: 0.0,
+        cold_stacks: 0.0,
+        frozen_prob: 0.0,
+        p_heat: 0.0,
+    }
+}
+
+/// Direct damage of the first trigger pull from a cold start. `cfg_cold` must be configured
+/// from cold mods/options (conditional stack bonuses stripped, see `model` cold helpers) so
+/// only unconditional bonuses remain.
+pub fn shot_damage_cold(cfg_cold: &Config, enemy: &Value) -> ShotDamage {
+    let st = cold_state(cfg_cold, enemy);
+    let out_mult = cfg_cold.arc_output_mult;
+    let additive = cfg_cold.arc_plated.as_ref().map(|p| p.avg).unwrap_or(0.0);
+    let f = if cfg_cold.sum_a > 0.0 {
+        (cfg_cold.sum_a + cfg_cold.b0 * additive) / cfg_cold.sum_a
+    } else {
+        1.0
+    };
+    shot_direct_layers(cfg_cold, enemy, &st, cfg_cold.p_pellets, f, out_mult)
+}
+
 /* ---------- shield helpers (ported from shield.ts) ---------- */
 pub const SHIELD_GATE_DURATION: f64 = 0.1;
 pub const SHIELD_GATE_LEAK: f64 = 0.05;

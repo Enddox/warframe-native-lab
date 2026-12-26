@@ -35,6 +35,16 @@ Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026 y se embeb
 3. **Carrera Monte Carlo**: las 8 mejores (12 en `thorough`) entran en `raceMonteCarlo` con `fightSim` real, semillas comunes, horizonte adaptativo 60–300 s para ~30 muertes, 5 muertes de rampa y muestras estables por run. Es el árbitro final; el determinista solo criba.
 4. **Exhaustiva opcional**: enumera combinaciones compatibles con el presupuesto elegido (`Fast`, `Deep`, `Maximum`, `Complete`), informando progreso y conservando la mejor encontrada.
 
+### Objetivos del optimizador (`GoalKind` / `goal_kind`)
+
+`evaluate_build`, `score_for_goal`, `optimize`, la búsqueda exhaustiva y el ranking Riven aceptan un objetivo (`BuildState.goal`):
+
+- **`dps` — Fastest kill (TTK)**: maximiza `rate = 1 / TTK` del modelo analítico `engage` (comportamiento clásico; el optimizador mantiene el cribado discreto y la carrera Monte Carlo final).
+- **`shot` — Daño por disparo · stacks completos**: maximiza el daño directo esperado de **un disparo** con todos los stacks al máximo: mods Galvanized con sus valores de pilas completas (los datos ya los guardan así), Gladiator con `cond`, arcanos de stacks a máximo (`cfg.arc.max`), y estado estacionario del objetivo vía `state_at(cfg, enemy, 3600 s)` (Viral 10, Corrosivo 10 + Calor, Frío 10, Punción máxima y tipos únicos para Galvanized Shot/Aptitude). Se calcula con `shot_damage_full` (pellets × daño por tipo × `f` × crítico esperado × punto débil × facción, con las capas de enemigo de `layer_rate_parts`), sin DoT, cadencia, recarga ni munición.
+- **`shot_cold` — Primer disparo en frío**: maximiza el daño directo del primer disparo desde cero. Antes de `configure` se transforman los mods (`cold_mod`): los Galvanized conservan solo su parte incondicional (Chamber +80 % ms, Hell/Diffusion +110 %, Scope/Crosshairs +120 % cc, Steel solo +110 % cc, Elementalist +80 % sc, Shot/Aptitude/Savvy sin `dmgPerStatus`) y cualquier otro mod `conditional` pierde sus estadísticas (Argon Scope, Blood Rush, Condition Overload, etc.); `cold_opts` pone `cond=false` (sin Gladiator) y retira arcanos de stacks/estado (killStacks, critStacks, flareStacks, procStacks, crux, chipflip, etc.). El estado del objetivo es frío: sin estados, sin reducción de armadura y con crítico a partir de los valores estáticos (`shot_damage_cold`).
+
+En ambos objetivos de disparo el «daño efectivo» de un disparo se mide contra la capa actual del objetivo: sobre-guardia si > 0; si no, escudo (+ Toxina que lo salta hacia salud); si no, salud tras armadura y modificadores de tipo (`ShotDamage::effective`, `fight.rs`). Como la puntuación es O(1), el optimizador usa un haz más ancho (`beam_width` 32/64, `final_width` 48/96, 24/32 finalistas pulidos) y no ejecuta la carrera Monte Carlo. El resultado (`BuildResult`) expone `goal`, `shot_full` y `shot_cold` del build elegido; DPS/TTK, `fightSim` y los marginales siguen calculándose con el motor de siempre como referencia.
+
 ### Ranking de stats Riven por arma (`riven_ranking.rs`)
 
 `rank_riven_stats` puntúa las estadísticas de Riven para un arma, ataque y objetivo concretos con el optimizador exacto, en dos modos (`RankingMode`). El enemigo usa el mismo editor que Build: preset de `enemies.json` o «Personalizado» con facción, salud/escudo/armadura/tope/nivel base propios (el formulario guarda un `EnemyConfig` completo).
@@ -50,7 +60,7 @@ Pasos en ambos modos:
 4. Sobre la mejor combinación positiva, evalúa cada negativo modelado (genéricos con malus — incluidos `status_damage`/`weak_point_*` si tienen rango —, físicos elegibles y facciones Grineer/Corpus/Infested) con su mejor y su peor tirada, re-optimizando los otros 7 mods en `WithBuild`. Se ordenan por menor pérdida de DPS (mejor tirada, desempate por peor tirada y nombre; pueden salir negativos beneficiosos o indiferentes). Las notas indican si la build óptima usa un mod con `locks` sobre esa stat (p. ej. Semi-Shotgun Cannonade → `locks: ["fr"]` bloquea cadencia y el negativo no afecta), o si una facción no afecta al objetivo.
 5. Lista los negativos no modelados con su rango de la wiki, sin efecto en el DPS, y propone un Riven recomendado (mejor combinación + mejor negativo modelado al mejor roll).
 
-El ranking usa la tasa/TTK analítica de `engage` del optimizador (el optimizador internamente ya decide los 8 mods con cribado determinista y carrera Monte Carlo). No hace `fightSim`/IC adicional por candidato; los porcentajes son siempre frente a la base sin Riven del modo elegido. En `WithBuild` el cálculo completo tarda decenas de segundos en release (~40 s para Strun Wraith); en `RivenOnly` es casi instantáneo.
+El ranking usa el objetivo elegido: `dps` puntúa con la tasa/TTK analítica de `engage` del optimizador (con su cribado determinista y carrera Monte Carlo); `shot` / `shot_cold` puntúan con el daño efectivo de un disparo (mucho más rápido y sin Monte Carlo). No hace `fightSim`/IC adicional por candidato; los porcentajes son siempre frente a la base sin Riven del modo elegido en la misma métrica. Cada fila expone además DPS efectivo y TTK de referencia, y `shot` (el daño por disparo del objetivo o, con TTK, el de stacks completos). En `WithBuild` con TTK el cálculo completo tarda decenas de segundos en release (~40 s para Strun Wraith); con objetivos de disparo ronda los 10 s en modo con build y es casi instantáneo en Solo Riven.
 
 ### Búsqueda exhaustiva
 
@@ -71,6 +81,7 @@ El ranking usa la tasa/TTK analítica de `engage` del optimizador (el optimizado
 - `tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, búsqueda exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye snapshot estricto de Skana + Pressure Point forzado contra la web.
 - `tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, rangos por clase, límites, signo de Retroceso, porcentaje de Facción, selectores y mapeo al motor; más 2 tests unitarios en `riven_stats.rs`.
 - `tests/riven_ranking.rs`: pruebas de rangos por forma, cancelación, ranking completo en modo Solo Riven y smoke completo en modo Con build (ignorado por lento, se ejecuta en release) del ranking de Strun Wraith.
+- `tests/shot_goals.rs`: 3 pruebas de los objetivos de disparo (claves/etiquetas, stacks completos vs primer disparo en frío en Argon Scope/Galvanized Chamber/Critical Delay, y optimizador por objetivo con biblioteca reducida + consistencia `score_for_goal`/`evaluate_build`/`evaluate_shot`).
 - `examples/web_engine_audit.rs`: auditoría de los 5 casos del fixture con el motor exacto.
 - Pruebas adicionales compararon 24 escenarios extra contra el motor TypeScript real (arcanos, Galvanized, Chipflip, melee, escudos, haces) sin divergencias.
 

@@ -242,6 +242,11 @@ fn build_controls_toggle_and_start_loading_state() {
     assert_role_label(&h, Role::CheckBox, "Mods condicionales");
     assert_role_label(&h, Role::Button, "Optimizar y simular");
     assert_role_label(&h, Role::Button, "Búsqueda exhaustiva");
+    assert_label(&h, "Objetivo del optimizador");
+    assert_label(&h, "Fastest kill (TTK)");
+    assert_label(&h, "Daño por disparo · stacks completos");
+    assert_label(&h, "Primer disparo en frío");
+    assert_eq!(h.state().build.form.goal, "dps");
 
     // Toggle checkboxes and duration -> form state changes.
     assert!(!h.state().build.form.auto_arc);
@@ -470,6 +475,10 @@ fn ranking_page_controls_and_initial_state() {
     assert_label(&h, "Modo de ranking");
     assert_label(&h, "Con build optimizada");
     assert_label(&h, "Solo Riven (sin otros mods)");
+    assert_label(&h, "Objetivo");
+    assert_label(&h, "Fastest kill (TTK)");
+    assert_label(&h, "Daño por disparo · stacks completos");
+    assert_label(&h, "Primer disparo en frío");
     assert_label(&h, "Arma y ataque");
     assert_label(&h, "Objetivo y escenario");
     assert_label(&h, "Enemigo");
@@ -481,6 +490,7 @@ fn ranking_page_controls_and_initial_state() {
     assert_eq!(h.state().ranking.form.weapon_name, "Strun Wraith");
     assert_eq!(h.state().ranking.form.enemy.name, "Lancer");
     assert!(h.state().ranking.form.enemy.preset.is_some());
+    assert_eq!(h.state().ranking.form.goal, "dps");
     // The enemy panel allows full customisation like the Build page.
     assert_label(&h, "Facción");
     assert_label(&h, "Salud base");
@@ -533,6 +543,34 @@ fn ranking_weapon_combo_filters_by_typing() {
 }
 
 #[test]
+fn ranking_button_runs_solo_cold_report() {
+    use warframe_core::riven_ranking::RankingMode;
+    let mut h = page_harness(Page::RivenRanking);
+    h.state_mut().ranking.form.mode = RankingMode::RivenOnly;
+    h.state_mut().ranking.form.goal = "shot_cold".into();
+    h.run();
+    click_role_label(&mut h, Role::Button, "Rankear stats Riven");
+    for _ in 0..80 {
+        h.run();
+        if h.state().ranking.report.is_some() || h.state().ranking.error.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let report = h
+        .state()
+        .ranking
+        .report
+        .as_ref()
+        .expect("solo Riven cold ranking should finish instantly");
+    assert_eq!(report.goal, "shot_cold");
+    assert!(report.baseline_shot > 0.0);
+    assert!(!report.positives.is_empty());
+    h.run();
+    assert_label(&h, "Daño/disparo base");
+}
+
+#[test]
 fn ranking_report_view_renders_tables() {
     fn sample_report() -> RivenRankingReport {
         let entries = vec![
@@ -568,10 +606,12 @@ fn ranking_report_view_renders_tables() {
             penalty_worst_pct: -0.03,
             dps_best: 103687.0,
             ttk_best: 0.083,
+            shot_best: 240082.0,
             note: String::new(),
         };
         RivenRankingReport {
             mode: warframe_core::riven_ranking::RankingMode::WithBuild,
+            goal: "dps".into(),
             weapon_name: "Strun Wraith".into(),
             slot: "Primary".into(),
             attack_name: "Normal Attack".into(),
@@ -581,6 +621,7 @@ fn ranking_report_view_renders_tables() {
             enemy_level: 60.0,
             baseline_dps: 42141.0,
             baseline_ttk: 0.204,
+            baseline_shot: 59413.0,
             baseline_mods: vec!["Galvanized Hell".into(), "Galvanized Savvy".into()],
             positives: vec![
                 PositiveStatRank {
@@ -591,6 +632,7 @@ fn ranking_report_view_renders_tables() {
                     shape: RivenShape::TwoOne,
                     dps: 57248.0,
                     ttk: 0.151,
+                    shot: 80000.0,
                     gain_pct: 35.85,
                     spliced: false,
                 },
@@ -602,6 +644,7 @@ fn ranking_report_view_renders_tables() {
                     shape: RivenShape::TwoOne,
                     dps: 48840.0,
                     ttk: 0.176,
+                    shot: 65000.0,
                     gain_pct: 15.9,
                     spliced: true,
                 },
@@ -611,6 +654,7 @@ fn ranking_report_view_renders_tables() {
                 entries: entries.clone(),
                 dps: 103687.0,
                 ttk: 0.083,
+                shot: 240082.0,
                 gain_pct: 146.05,
             }],
             negatives: vec![neg.clone()],
@@ -625,6 +669,7 @@ fn ranking_report_view_renders_tables() {
                 negative_value: Some(-81.0),
                 dps: 103687.0,
                 ttk: 0.083,
+                shot: 240082.0,
                 gain_pct: 146.05,
                 note: "Forma +3 -1: negativos al mejor roll (-81%).".into(),
             }),
@@ -666,6 +711,17 @@ fn ranking_report_view_renders_tables() {
     assert_label(&only, "Arma base sin mods");
     assert_label(&only, "Solo Riven (sin otros mods)");
     assert!(!has_label(&only, "Build base sin Riven"));
+
+    // Shot-goal report shows shot-damage columns instead of DPS.
+    let mut shot = page_harness(Page::RivenRanking);
+    let mut report = sample_report();
+    report.goal = "shot".into();
+    shot.state_mut().ranking.report = Some(report);
+    shot.run();
+    assert_label(&shot, "Daño/disparo base");
+    assert_label(&shot, "Daño/disparo / TTK (mejor)");
+    assert_label(&shot, "Daño por disparo · stacks completos");
+    assert!(!has_label(&shot, "DPS efectivo base"));
 }
 
 #[test]

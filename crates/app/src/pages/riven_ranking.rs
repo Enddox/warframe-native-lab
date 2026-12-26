@@ -6,9 +6,11 @@ use warframe_core::riven_ranking::{
     RivenRecommendation,
 };
 use warframe_core::web_engine::WebCatalog;
+use warframe_core::web_engine::model as engine_model;
+use warframe_core::web_engine::model::GoalKind;
 
 use crate::app::WarframeApp;
-use crate::state::{RankingForm, faction_stat_note};
+use crate::state::{RankingForm, faction_stat_note, goal_label};
 use crate::theme::{ACCENT, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
     badge, card, combo, combo_index, enemy_picker, fmt_num, primary_button, secondary_button,
@@ -148,6 +150,33 @@ fn weapon_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) 
     );
 }
 
+fn goal_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Objetivo").strong().color(CYAN));
+        for (key, label, _) in engine_model::goals() {
+            if ui.selectable_label(form.goal == key, label).clicked() {
+                form.goal = key.to_owned();
+            }
+        }
+    });
+    let desc = engine_model::goals()
+        .into_iter()
+        .find(|(k, _, _)| *k == form.goal)
+        .map(|(_, _, d)| d)
+        .unwrap_or("");
+    ui.label(RichText::new(desc).size(10.5).color(MUTED));
+    ui.label(
+        RichText::new(
+            "TTK maximiza muertes/s (1/TTK). «Daño por disparo · stacks completos» y «Primer \
+             disparo en frío» maximizan el daño directo efectivo de un disparo contra la capa \
+             actual del objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin \
+             DoTs, cadencia, recarga ni munición.",
+        )
+        .size(10.5)
+        .color(MUTED),
+    );
+}
+
 fn mode_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Modo de ranking").strong().color(CYAN));
@@ -233,7 +262,15 @@ fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
     }
 }
 
-fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank]) {
+fn metric_noun(kind: GoalKind) -> &'static str {
+    match kind {
+        GoalKind::Ttk => "DPS",
+        _ => "daño por disparo",
+    }
+}
+
+fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank], kind: GoalKind) {
+    let ttk_mode = kind == GoalKind::Ttk;
     egui::ScrollArea::horizontal()
         .id_salt("rank_positives_scroll")
         .show(ui, |ui| {
@@ -246,8 +283,8 @@ fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank]) {
                         "#",
                         "Estadística",
                         "Valor probado",
-                        "DPS",
-                        "TTK",
+                        if ttk_mode { "DPS" } else { "Daño/disparo" },
+                        if ttk_mode { "TTK" } else { "TTK (ref.)" },
                         "Ganancia vs base",
                     ] {
                         ui.label(RichText::new(h).strong().color(GOLD));
@@ -261,7 +298,11 @@ fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank]) {
                             TEXT
                         }));
                         ui.label(fmt_signed(p.value, p.unit));
-                        ui.label(fmt_dps(p.dps));
+                        if ttk_mode {
+                            ui.label(fmt_dps(p.dps));
+                        } else {
+                            ui.label(fmt_dps(p.shot));
+                        }
                         ui.label(fmt_ttk(p.ttk));
                         ui.label(
                             RichText::new(fmt_gain(p.gain_pct)).color(if p.gain_pct >= 0.0 {
@@ -284,7 +325,8 @@ fn combo_text(c: &PositiveComboRank) -> String {
         .join(" · ")
 }
 
-fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank]) {
+fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank], kind: GoalKind) {
+    let ttk_mode = kind == GoalKind::Ttk;
     egui::ScrollArea::horizontal()
         .id_salt("rank_combos_scroll")
         .show(ui, |ui| {
@@ -293,7 +335,14 @@ fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank]) {
                 .striped(true)
                 .spacing(egui::vec2(12.0, 5.0))
                 .show(ui, |ui| {
-                    for h in ["#", "Forma", "Positivos", "DPS", "TTK", "Ganancia vs base"] {
+                    for h in [
+                        "#",
+                        "Forma",
+                        "Positivos",
+                        if ttk_mode { "DPS" } else { "Daño/disparo" },
+                        if ttk_mode { "TTK" } else { "TTK (ref.)" },
+                        "Ganancia vs base",
+                    ] {
                         ui.label(RichText::new(h).strong().color(GOLD));
                     }
                     ui.end_row();
@@ -301,7 +350,11 @@ fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank]) {
                         ui.label(RichText::new(format!("{}", i + 1)).color(MUTED));
                         badge(ui, c.shape.label(), CYAN);
                         ui.label(RichText::new(combo_text(c)).color(TEXT));
-                        ui.label(fmt_dps(c.dps));
+                        if ttk_mode {
+                            ui.label(fmt_dps(c.dps));
+                        } else {
+                            ui.label(fmt_dps(c.shot));
+                        }
                         ui.label(fmt_ttk(c.ttk));
                         ui.label(
                             RichText::new(fmt_gain(c.gain_pct)).color(if c.gain_pct >= 0.0 {
@@ -326,7 +379,8 @@ fn penalty_color(best: f64) -> egui::Color32 {
     }
 }
 
-fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank]) {
+fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank], kind: GoalKind) {
+    let ttk_mode = kind == GoalKind::Ttk;
     egui::ScrollArea::horizontal()
         .id_salt("rank_negatives_scroll")
         .show(ui, |ui| {
@@ -340,8 +394,16 @@ fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank]) {
                         "Negativo",
                         "Mejor tirada",
                         "Peor tirada",
-                        "Penalización (mejor / peor)",
-                        "DPS / TTK (mejor)",
+                        if ttk_mode {
+                            "Penalización (mejor / peor)"
+                        } else {
+                            "Pérdida (mejor / peor)"
+                        },
+                        if ttk_mode {
+                            "DPS / TTK (mejor)"
+                        } else {
+                            "Daño/disparo / TTK (mejor)"
+                        },
                         "Nota",
                     ] {
                         ui.label(RichText::new(h).strong().color(GOLD));
@@ -359,7 +421,15 @@ fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank]) {
                             ))
                             .color(penalty_color(n.penalty_best_pct)),
                         );
-                        ui.label(format!("{} / {}", fmt_dps(n.dps_best), fmt_ttk(n.ttk_best)));
+                        if ttk_mode {
+                            ui.label(format!("{} / {}", fmt_dps(n.dps_best), fmt_ttk(n.ttk_best)));
+                        } else {
+                            ui.label(format!(
+                                "{} / {}",
+                                fmt_dps(n.shot_best),
+                                fmt_ttk(n.ttk_best)
+                            ));
+                        }
                         ui.label(RichText::new(&n.note).size(11.0).color(MUTED));
                         ui.end_row();
                     }
@@ -367,7 +437,7 @@ fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank]) {
         });
 }
 
-fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation) {
+fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation, kind: GoalKind) {
     ui.horizontal_wrapped(|ui| {
         ui.label(
             RichText::new(format!("Forma de tirada {}", rec.shape.label()))
@@ -414,8 +484,13 @@ fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation) {
         });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        stat_line(ui, "DPS", &fmt_dps(rec.dps), CYAN);
-        stat_line(ui, "TTK", &fmt_ttk(rec.ttk), TEXT);
+        if kind == GoalKind::Ttk {
+            stat_line(ui, "DPS", &fmt_dps(rec.dps), CYAN);
+            stat_line(ui, "TTK", &fmt_ttk(rec.ttk), TEXT);
+        } else {
+            stat_line(ui, "Daño/disparo", &fmt_dps(rec.shot), CYAN);
+            stat_line(ui, "TTK (ref.)", &fmt_ttk(rec.ttk), TEXT);
+        }
         stat_line(ui, "Ganancia vs base", &fmt_gain(rec.gain_pct), GREEN);
     });
     if !rec.note.is_empty() {
@@ -432,6 +507,9 @@ fn wide_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str) {
     let with_build = report.mode == RankingMode::WithBuild;
+    let kind = engine_model::goal_kind(&report.goal);
+    let ttk_mode = kind == GoalKind::Ttk;
+    let noun = metric_noun(kind);
     wide_card(ui, |ui| {
         section_title(
             ui,
@@ -445,6 +523,11 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
         ui.horizontal_wrapped(|ui| {
             badge(ui, report.class.label(), GOLD);
             badge(ui, report.mode.label(), CYAN);
+            badge(
+                ui,
+                goal_label(&report.goal),
+                if ttk_mode { CYAN } else { GREEN },
+            );
             ui.label(
                 RichText::new(format!(
                     "{} · {} · {} · {} nivel {}",
@@ -463,8 +546,26 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            stat_tile(ui, "DPS efectivo base", &fmt_dps(report.baseline_dps), CYAN);
-            stat_tile(ui, "TTK base", &fmt_ttk(report.baseline_ttk), TEXT);
+            if ttk_mode {
+                stat_tile(ui, "DPS efectivo base", &fmt_dps(report.baseline_dps), CYAN);
+            } else {
+                stat_tile(
+                    ui,
+                    "Daño/disparo base",
+                    &fmt_dps(report.baseline_shot),
+                    CYAN,
+                );
+            }
+            stat_tile(
+                ui,
+                if ttk_mode {
+                    "TTK base"
+                } else {
+                    "TTK base (ref.)"
+                },
+                &fmt_ttk(report.baseline_ttk),
+                TEXT,
+            );
             stat_tile(
                 ui,
                 "Stats positivas evaluadas",
@@ -500,15 +601,30 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
         } else {
             "arma sin mods"
         };
-        ui.label(
-            RichText::new(format!(
-                "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s \
-                 (motor analítico exacto). Los porcentajes comparan siempre contra la base sin \
-                 Riven ({base_label})."
-            ))
-            .size(10.5)
-            .color(MUTED),
-        );
+        if ttk_mode {
+            ui.label(
+                RichText::new(format!(
+                    "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s \
+                     (motor analítico exacto). Los porcentajes comparan siempre contra la base sin \
+                     Riven ({base_label})."
+                ))
+                .size(10.5)
+                .color(MUTED),
+            );
+        } else {
+            ui.label(
+                RichText::new(format!(
+                    "Daño/disparo = daño directo efectivo de un disparo contra la capa actual del \
+                     objetivo (sobre-guardia > escudo + toxina > salud tras armadura), con «{}» \
+                     (motor exacto; sin DoTs, cadencia, recarga ni munición). Los porcentajes \
+                     comparan siempre contra la base sin Riven ({base_label}); el TTK es \
+                     referencia del mismo build.",
+                    goal_label(&report.goal)
+                ))
+                .size(10.5)
+                .color(MUTED),
+            );
+        }
     });
     ui.add_space(8.0);
 
@@ -525,7 +641,7 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
                  valor máximo de +2 -1. Las sinergias están en la tabla de combinaciones."
             },
         );
-        positive_table(ui, &report.positives);
+        positive_table(ui, &report.positives, kind);
     });
     ui.add_space(8.0);
 
@@ -545,7 +661,7 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
                      Los positivos llevan los valores reforzados por incluir un negativo."
                 },
             );
-            combos_table(ui, &report.combos);
+            combos_table(ui, &report.combos, kind);
         });
         ui.add_space(8.0);
     }
@@ -556,22 +672,22 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
                 ui,
                 "Mejores stats negativas",
                 if with_build {
-                    "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva. \
-                     Cada negativo se evalúa con la mejor y la peor tirada re-optimizando los \
-                     otros 7 mods. % negativo = pérdida; % positivo = ganancia. Si la build \
-                     óptima usa un mod que bloquea esa stat (p. ej. Semi-Shotgun Cannonade bloquea \
-                     cadencia), la nota lo indica."
+                    "Ordenadas por menor pérdida en la métrica del objetivo frente a la mejor \
+                     combinación positiva. Cada negativo se evalúa con la mejor y la peor tirada \
+                     re-optimizando los otros 7 mods. % negativo = pérdida; % positivo = ganancia. \
+                     Si la build óptima usa un mod que bloquea esa stat (p. ej. Semi-Shotgun \
+                     Cannonade bloquea cadencia), la nota lo indica."
                 } else {
-                    "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva, \
-                     con solo el Riven equipado. Cada negativo se evalúa con la mejor y la peor \
-                     tirada. % negativo = pérdida; % positivo = ganancia."
+                    "Ordenadas por menor pérdida en la métrica del objetivo frente a la mejor \
+                     combinación positiva, con solo el Riven equipado. Cada negativo se evalúa con \
+                     la mejor y la peor tirada. % negativo = pérdida; % positivo = ganancia."
                 },
             );
-            negatives_table(ui, &report.negatives);
+            negatives_table(ui, &report.negatives, kind);
             if !report.unmodeled_negatives.is_empty() {
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Negativos sin efecto en el DPS modelado")
+                    RichText::new(format!("Negativos sin efecto en el {noun} modelado"))
                         .strong()
                         .color(GOLD),
                 );
@@ -605,7 +721,7 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
                 "Mejor combinación positiva + mejor negativo modelado (al mejor roll) con esta \
                  configuración de objetivo.",
             );
-            recommendation_view(ui, rec);
+            recommendation_view(ui, rec, kind);
         });
         ui.add_space(8.0);
     }
@@ -642,8 +758,9 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
                 ui.label(
                     RichText::new(
-                        "Elige modo (con build optimizada o solo Riven), arma y objetivo: el motor \
-                         exacto puntúa las mejores stats positivas, combinaciones y negativas.",
+                        "Elige modo (con build optimizada o solo Riven), objetivo (TTK, daño por \
+                         disparo con stacks o primer disparo en frío), arma y enemigo: el motor \
+                         exacto puntúa stats positivas, combinaciones y negativas.",
                     )
                     .color(MUTED),
                 );
@@ -653,6 +770,9 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             card(ui, |ui| {
                 ui.add_enabled_ui(!loading, |ui| {
                     mode_controls(ui, &mut form);
+                    ui.add_space(4.0);
+                    goal_controls(ui, &mut form);
+                    ui.add_space(4.0);
                     if ui.available_width() >= 760.0 {
                         ui.columns(2, |cols| {
                             weapon_controls(&mut cols[0], cat, &mut form);
@@ -690,9 +810,10 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     ui.label(
                         RichText::new(
                             "El ranking ejecuta el optimizador exacto para cada stat positiva, \
-                             combinación legal y negativo (mejor y peor tirada). Con build puede \
-                             tardar decenas de segundos; solo Riven es casi instantáneo. Puedes \
-                             seguir usando otras pestañas o cancelar.",
+                             combinación legal y negativo (mejor y peor tirada). Con build y TTK \
+                             puede tardar decenas de segundos; los objetivos de disparo son mucho \
+                             más rápidos y solo Riven es casi instantáneo. Puedes seguir usando \
+                             otras pestañas o cancelar.",
                         )
                         .size(10.5)
                         .color(MUTED),

@@ -10,9 +10,11 @@
 //! 4. Using the best positive combination, exactly evaluate every modeled negative trait at its
 //!    least harmful roll and cheaply re-evaluate the same chosen mods at its worst roll.
 //!
-//! All metrics are the exact optimizer's analytic `engage` rate/TTK against the configured enemy
-//! (`effective DPS = enemy pool × kills/s`), the same score the optimizer uses. Unmodeled stats are
-//! listed separately by their wiki negative ranges and never affect DPS.
+//! All metrics use the exact engine against the configured enemy. For the TTK goal the
+//! objective is the analytic `engage` rate (`effective DPS = enemy pool × kills/s`); for the
+//! shot goals (`model::GOAL_SHOT`, `model::GOAL_SHOT_COLD`) it is the effective direct damage
+//! of one trigger pull (full stacks or cold first shot). Unmodeled stats are listed separately
+//! by their wiki negative ranges and never affect damage.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -67,6 +69,8 @@ pub struct PositiveStatRank {
     pub shape: RivenShape,
     pub dps: f64,
     pub ttk: f64,
+    /// Effective damage of one trigger pull (full-stack profile, or the active shot goal).
+    pub shot: f64,
     pub gain_pct: f64,
     pub spliced: bool,
 }
@@ -86,6 +90,7 @@ pub struct PositiveComboRank {
     pub entries: Vec<PositiveComboEntry>,
     pub dps: f64,
     pub ttk: f64,
+    pub shot: f64,
     pub gain_pct: f64,
 }
 
@@ -102,6 +107,7 @@ pub struct NegativeStatRank {
     pub penalty_worst_pct: f64,
     pub dps_best: f64,
     pub ttk_best: f64,
+    pub shot_best: f64,
     pub note: String,
 }
 
@@ -119,6 +125,7 @@ pub struct RivenRecommendation {
     pub negative_value: Option<f64>,
     pub dps: f64,
     pub ttk: f64,
+    pub shot: f64,
     pub gain_pct: f64,
     pub note: String,
 }
@@ -126,6 +133,8 @@ pub struct RivenRecommendation {
 #[derive(Debug, Clone, Default)]
 pub struct RivenRankingReport {
     pub mode: RankingMode,
+    /// Optimisation objective key (`"dps"`, `"shot"`, `"shot_cold"`).
+    pub goal: String,
     pub weapon_name: String,
     pub slot: String,
     pub attack_name: String,
@@ -135,6 +144,7 @@ pub struct RivenRankingReport {
     pub enemy_level: f64,
     pub baseline_dps: f64,
     pub baseline_ttk: f64,
+    pub baseline_shot: f64,
     pub baseline_mods: Vec<String>,
     pub positives: Vec<PositiveStatRank>,
     pub combos: Vec<PositiveComboRank>,
@@ -353,16 +363,40 @@ fn make_riven(
 }
 
 struct EvalOutcome {
+    /// Objective value for the active goal: kill rate (TTK) or effective shot damage.
+    score: f64,
+    /// Analytic kill rate (reference even for shot goals).
     rate: f64,
     ttk: f64,
+    /// Effective damage of one trigger pull (shot-goal metric, or full-stack reference for TTK).
+    shot: f64,
     chosen: Vec<Value>,
+}
+
+fn pct_change(v: f64, base: f64) -> f64 {
+    if base.abs() > 1e-12 {
+        (v / base - 1.0) * 100.0
+    } else {
+        0.0
+    }
+}
+
+fn with_metrics(score: f64, rate: f64, ttk: f64, shot: f64, chosen: Vec<Value>) -> EvalOutcome {
+    EvalOutcome {
+        score,
+        rate,
+        ttk,
+        shot,
+        chosen,
+    }
 }
 
 struct ExactPos {
     cand: StatCandidate,
     value: f64,
-    rate: f64,
+    score: f64,
     ttk: f64,
+    shot: f64,
     dps: f64,
     gain_pct: f64,
 }
@@ -370,7 +404,25 @@ struct ExactPos {
 struct ExactCombo {
     rank: PositiveComboRank,
     entries: Vec<(StatCandidate, f64)>,
-    rate: f64,
+    score: f64,
+}
+
+fn eval_env(ctx: &model::BuildContext) -> Value {
+    json!({
+        "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
+        "shieldMech": ctx.shield_mech,
+    })
+}
+
+/// Shot damage for display: for shot goals it is the objective (`score`); for TTK it is the
+/// full-stack single-shot reference of the same build.
+fn display_shot(ctx: &model::BuildContext, mods: &[Value], score: f64, opts: &Value) -> f64 {
+    if model::goal_kind(&ctx.goal) == model::GoalKind::Ttk {
+        model::evaluate_shot(&ctx.base, mods, &ctx.enemy, model::GOAL_SHOT, opts)
+            .effective(&ctx.enemy)
+    } else {
+        score
+    }
 }
 
 fn optimized_for_state(
@@ -385,50 +437,40 @@ fn optimized_for_state(
     let ctx = model::context(cat, w, st.idx, &st);
     let mut env = json!({});
     let chosen = model::optimize(&ctx, &ctx.lib, &mut env, false);
-    let res = model::finish(cat, &ctx, &chosen, None);
-    EvalOutcome {
-        rate: res.built.ev.rate,
-        ttk: res.built.ev.ttk,
-        chosen,
-    }
+    let opts = ctx.opts.to_json();
+    let wb = model::evaluate_build(
+        &ctx.base,
+        &chosen,
+        &ctx.enemy,
+        &eval_env(&ctx),
+        &ctx.goal,
+        &opts,
+    );
+    let shot = display_shot(&ctx, &chosen, wb.score, &opts);
+    with_metrics(wb.score, wb.ev.rate, wb.ev.ttk, shot, chosen)
 }
 
 /// Evaluates the Riven as the only equipped mod (no optimizer) with the exact analytic engine.
 fn fast_riven_outcome(ctx: &model::BuildContext, rv: &RivenState) -> EvalOutcome {
     let mods: Vec<Value> = model::riven_mod(rv).into_iter().collect();
-    let env = json!({
-        "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
-        "shieldMech": ctx.shield_mech,
-    });
+    let opts = ctx.opts.to_json();
     let wb = model::evaluate_build(
         &ctx.base,
         &mods,
         &ctx.enemy,
-        &env,
+        &eval_env(ctx),
         &ctx.goal,
-        &ctx.opts.to_json(),
+        &opts,
     );
-    EvalOutcome {
-        rate: wb.ev.rate,
-        ttk: wb.ev.ttk,
-        chosen: mods,
-    }
+    let shot = display_shot(ctx, &mods, wb.score, &opts);
+    with_metrics(wb.score, wb.ev.rate, wb.ev.ttk, shot, mods)
 }
 
-fn fast_bare_baseline(ctx: &model::BuildContext) -> (f64, f64) {
-    let env = json!({
-        "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
-        "shieldMech": ctx.shield_mech,
-    });
-    let wb = model::evaluate_build(
-        &ctx.base,
-        &[],
-        &ctx.enemy,
-        &env,
-        &ctx.goal,
-        &ctx.opts.to_json(),
-    );
-    (wb.ev.rate, wb.ev.ttk)
+fn fast_bare_baseline(ctx: &model::BuildContext) -> EvalOutcome {
+    let opts = ctx.opts.to_json();
+    let wb = model::evaluate_build(&ctx.base, &[], &ctx.enemy, &eval_env(ctx), &ctx.goal, &opts);
+    let shot = display_shot(ctx, &[], wb.score, &opts);
+    with_metrics(wb.score, wb.ev.rate, wb.ev.ttk, shot, Vec::new())
 }
 
 fn evaluate_mode(
@@ -511,7 +553,8 @@ pub fn rank_riven_stats(
         total: 1,
     });
     let base_ctx = model::context(cat, &w, idx, &base);
-    let (baseline_rate, baseline_ttk, baseline_mods, enemy) = match mode {
+    let goal = base.goal.clone();
+    let (baseline, baseline_mods, enemy) = match mode {
         RankingMode::WithBuild => {
             let mut env = json!({});
             let base_chosen = model::optimize(&base_ctx, &base_ctx.lib, &mut env, false);
@@ -521,18 +564,26 @@ pub fn rank_riven_stats(
                 .iter()
                 .map(|m| mod_name(m).to_string())
                 .collect();
-            (
+            let opts = base_ctx.opts.to_json();
+            let shot = display_shot(&base_ctx, &base_chosen, base_res.built.score, &opts);
+            let out = with_metrics(
+                base_res.built.score,
                 base_res.built.ev.rate,
                 base_res.built.ev.ttk,
-                mods,
-                base_res.enemy.clone(),
-            )
+                shot,
+                base_chosen,
+            );
+            (out, mods, base_res.enemy.clone())
         }
         RankingMode::RivenOnly => {
-            let (rate, ttk) = fast_bare_baseline(&base_ctx);
-            (rate, ttk, Vec::new(), base_ctx.enemy.clone())
+            let out = fast_bare_baseline(&base_ctx);
+            (out, Vec::new(), base_ctx.enemy.clone())
         }
     };
+    let baseline_score = baseline.score;
+    let baseline_rate = baseline.rate;
+    let baseline_ttk = baseline.ttk;
+    let baseline_shot = baseline.shot;
     let pool = enemy.get("pool").and_then(Value::as_f64).unwrap_or(0.0);
     let baseline_dps = pool * baseline_rate;
     let enemy_name = enemy
@@ -598,16 +649,13 @@ pub fn rank_riven_stats(
                 done: d,
                 total: positive_jobs.len(),
             });
-            let gain_pct = if baseline_rate > 1e-12 {
-                (out.rate / baseline_rate - 1.0) * 100.0
-            } else {
-                0.0
-            };
+            let gain_pct = pct_change(out.score, baseline_score);
             Some(ExactPos {
                 cand: cand.clone(),
                 value,
-                rate: out.rate,
+                score: out.score,
                 ttk: out.ttk,
+                shot: out.shot,
                 dps: pool * out.rate,
                 gain_pct,
             })
@@ -617,7 +665,7 @@ pub fn rank_riven_stats(
         return Ok(None);
     }
     let mut exact_pos: Vec<ExactPos> = pos_results.into_iter().flatten().collect();
-    exact_pos.sort_by(|a, b| b.rate.total_cmp(&a.rate));
+    exact_pos.sort_by(|a, b| b.score.total_cmp(&a.score));
     let positives: Vec<PositiveStatRank> = exact_pos
         .iter()
         .map(|p| PositiveStatRank {
@@ -628,6 +676,7 @@ pub fn rank_riven_stats(
             shape: ref_shape,
             dps: p.dps,
             ttk: p.ttk,
+            shot: p.shot,
             gain_pct: p.gain_pct,
             spliced: p.cand.spliced,
         })
@@ -788,21 +837,18 @@ pub fn rank_riven_stats(
                     spliced: c.spliced,
                 })
                 .collect();
-            let gain_pct = if baseline_rate > 1e-12 {
-                (out.rate / baseline_rate - 1.0) * 100.0
-            } else {
-                0.0
-            };
+            let gain_pct = pct_change(out.score, baseline_score);
             Some(ExactCombo {
                 rank: PositiveComboRank {
                     shape: *shape,
                     entries: rank_entries,
                     dps: pool * out.rate,
                     ttk: out.ttk,
+                    shot: out.shot,
                     gain_pct,
                 },
                 entries: entries.clone(),
-                rate: out.rate,
+                score: out.score,
             })
         })
         .collect();
@@ -810,7 +856,7 @@ pub fn rank_riven_stats(
         return Ok(None);
     }
     let mut exact_combos: Vec<ExactCombo> = combo_results.into_iter().flatten().collect();
-    exact_combos.sort_by(|a, b| b.rate.total_cmp(&a.rate));
+    exact_combos.sort_by(|a, b| b.score.total_cmp(&a.score));
     let combos: Vec<PositiveComboRank> = exact_combos.iter().map(|c| c.rank.clone()).collect();
 
     // ---------- modeled negative ranking against the best positive combination ----------
@@ -909,7 +955,9 @@ pub fn rank_riven_stats(
         let pos_entries: Vec<(StatCandidate, f64)> = best.entries.clone();
         let pos_refs: Vec<(&StatCandidate, f64)> =
             pos_entries.iter().map(|(c, v)| (c, *v)).collect();
-        let ref_rate = best.rate;
+        let ref_score = best.score;
+        let ttk_goal = model::goal_kind(&goal) == model::GoalKind::Ttk;
+        let weak_hits = base.weak > 0.0;
         on_progress(RankingProgress {
             stage: "Evaluando stats negativas",
             done: 0,
@@ -935,16 +983,8 @@ pub fn rank_riven_stats(
                     done: d,
                     total: neg_jobs.len(),
                 });
-                let penalty_best = if ref_rate > 1e-12 {
-                    (out_best.rate / ref_rate - 1.0) * 100.0
-                } else {
-                    0.0
-                };
-                let penalty_worst = if ref_rate > 1e-12 {
-                    (out_worst.rate / ref_rate - 1.0) * 100.0
-                } else {
-                    0.0
-                };
+                let penalty_best = pct_change(out_best.score, ref_score);
+                let penalty_worst = pct_change(out_worst.score, ref_score);
                 let mut notes: Vec<String> = Vec::new();
                 if job.cand.stat_key == "facv" {
                     if !enemy_bonus.is_empty() && job.cand.faction == enemy_bonus {
@@ -956,8 +996,44 @@ pub fn rank_riven_stats(
                         ));
                     }
                 }
-                if let Some(lock) = lock_note(&out_best.chosen, job.cand.stat_key) {
-                    notes.push(lock);
+                // Fire-rate locks only matter for the TTK metric; shot goals ignore fire rate
+                // (and reload/ammo/statuses) by definition, which the notes explain below.
+                if ttk_goal || job.cand.stat_key == "ms" {
+                    if let Some(lock) = lock_note(&out_best.chosen, job.cand.stat_key) {
+                        notes.push(lock);
+                    }
+                }
+                if penalty_best.abs() < 0.005 && notes.is_empty() {
+                    let msg = match job.cand.stat_key {
+                        "fr" if !ttk_goal => Some(
+                            "Sin efecto en daño por disparo: la cadencia no entra en la métrica.",
+                        ),
+                        "rl" if !ttk_goal => Some(
+                            "Sin efecto en daño por disparo: la recarga no entra en la métrica.",
+                        ),
+                        "mag" if !ttk_goal => Some(
+                            "Sin efecto en daño por disparo: el cargador no entra en la métrica.",
+                        ),
+                        "dur" if !ttk_goal => {
+                            Some("Sin efecto en daño por disparo: no hay DoTs en la métrica.")
+                        }
+                        "status_damage" if !ttk_goal => {
+                            Some("Sin efecto en daño por disparo: no hay DoTs en la métrica.")
+                        }
+                        "sc" if !ttk_goal => Some(
+                            "Sin efecto en daño por disparo: la prob. de estado no altera el golpe directo.",
+                        ),
+                        "weak_point_damage" | "weak_point_crit" if !weak_hits => {
+                            Some("Sin efecto: 0 % de puntos débiles en el escenario.")
+                        }
+                        _ if !ttk_goal => {
+                            Some("Sin efecto en la métrica de daño por disparo con esta build.")
+                        }
+                        _ => Some("Sin efecto en el DPS con esta build."),
+                    };
+                    if let Some(m) = msg {
+                        notes.push(m.to_string());
+                    }
                 }
                 Some(NegativeStatRank {
                     id: job.cand.id.clone(),
@@ -969,6 +1045,7 @@ pub fn rank_riven_stats(
                     penalty_worst_pct: penalty_worst,
                     dps_best: pool * out_best.rate,
                     ttk_best: out_best.ttk,
+                    shot_best: out_best.shot,
                     note: notes.join(" "),
                 })
             })
@@ -986,12 +1063,12 @@ pub fn rank_riven_stats(
 
         let rec_positive_entries = best.rank.entries.clone();
         let best_neg = negs.first().cloned();
-        let (rec_dps, rec_ttk, rec_gain, rec_neg_value, rec_note) = match &best_neg {
+        let (rec_dps, rec_ttk, rec_shot, rec_gain, rec_neg_value, rec_note) = match &best_neg {
             Some(n) => {
-                let gain = if baseline_rate > 1e-12 {
-                    (n.dps_best / baseline_dps - 1.0) * 100.0
+                let gain = if model::goal_kind(&goal) == model::GoalKind::Ttk {
+                    pct_change(n.dps_best, baseline_dps)
                 } else {
-                    0.0
+                    pct_change(n.shot_best, baseline_shot)
                 };
                 let mut note = match mode {
                     RankingMode::WithBuild => format!(
@@ -1008,11 +1085,19 @@ pub fn rank_riven_stats(
                 if !n.note.is_empty() {
                     note.push_str(&n.note);
                 }
-                (n.dps_best, n.ttk_best, gain, Some(n.best_value), note)
+                (
+                    n.dps_best,
+                    n.ttk_best,
+                    n.shot_best,
+                    gain,
+                    Some(n.best_value),
+                    note,
+                )
             }
             None => (
                 best.rank.dps,
                 best.rank.ttk,
+                best.rank.shot,
                 best.rank.gain_pct,
                 None,
                 format!("Forma {} sin negativo modelado.", shape.label()),
@@ -1025,6 +1110,7 @@ pub fn rank_riven_stats(
             negative_value: rec_neg_value,
             dps: rec_dps,
             ttk: rec_ttk,
+            shot: rec_shot,
             gain_pct: rec_gain,
             note: rec_note,
         });
@@ -1068,6 +1154,7 @@ pub fn rank_riven_stats(
         .to_string();
     Ok(Some(RivenRankingReport {
         mode,
+        goal,
         weapon_name: w.name.clone(),
         slot: w.slot.clone(),
         attack_name,
@@ -1077,6 +1164,7 @@ pub fn rank_riven_stats(
         enemy_level: base.level,
         baseline_dps,
         baseline_ttk,
+        baseline_shot,
         baseline_mods,
         positives,
         combos,
