@@ -124,6 +124,35 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     }
                 });
             });
+            ui.add_space(8.0);
+            card(ui, |ui| {
+                ui.label(
+                    RichText::new("Ranking de stats Riven")
+                        .size(17.0)
+                        .strong()
+                        .color(CYAN),
+                );
+                ui.label(
+                    RichText::new(
+                        "Elige arma, ataque, enemigo y escenario: puntúa todas las stats positivas, \
+                         sus mejores combinaciones y los negativos modelados con el motor exacto, \
+                         y propone un Riven recomendado.",
+                    )
+                    .color(MUTED),
+                );
+                ui.add_space(6.0);
+                if primary_button(ui, "Rankear Riven").clicked() {
+                    go = Some(Page::RivenRanking);
+                }
+                ui.label(
+                    RichText::new(
+                        "El cálculo corre en hilos nativos con progreso y cancelación; tarda unos \
+                         segundos según el arma y el equipo.",
+                    )
+                    .size(11.0)
+                    .color(MUTED),
+                );
+            });
             ui.add_space(10.0);
             card(ui, |ui| {
                 ui.label(RichText::new("Estado de paridad").size(17.0).strong().color(GOLD));

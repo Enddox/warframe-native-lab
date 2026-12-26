@@ -1,0 +1,695 @@
+use eframe::egui::{self, RichText};
+use serde_json::Value;
+use warframe_core::Slot;
+use warframe_core::riven_ranking::{
+    NegativeStatRank, PositiveComboRank, PositiveStatRank, RivenRankingReport, RivenRecommendation,
+};
+use warframe_core::web_engine::WebCatalog;
+
+use crate::app::WarframeApp;
+use crate::state::{RankingForm, enemy_presets, faction_stat_note};
+use crate::theme::{ACCENT, CYAN, GOLD, GREEN, MUTED, TEXT};
+use crate::widgets::{
+    badge, card, combo, combo_index, fmt_num, primary_button, secondary_button, stat_line,
+    stat_tile, weak_selector,
+};
+
+fn numv(v: &Value, key: &str) -> f64 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn txtv<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn fmt_signed(v: f64, unit: &str) -> String {
+    let body = if (v - v.round()).abs() < 1e-9 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}")
+    };
+    let signed = if v > 0.0 { format!("+{body}") } else { body };
+    if unit.is_empty() {
+        signed
+    } else {
+        format!("{signed}{unit}")
+    }
+}
+
+fn fmt_gain(g: f64) -> String {
+    if g.is_finite() {
+        format!("{g:+.2} %")
+    } else {
+        "—".to_owned()
+    }
+}
+
+fn fmt_ttk(v: f64) -> String {
+    if !v.is_finite() {
+        return "∞".to_owned();
+    }
+    if v >= 600.0 {
+        format!("{:.1} min", v / 60.0)
+    } else if v >= 100.0 {
+        format!("{v:.0} s")
+    } else {
+        format!("{v:.3} s")
+    }
+}
+
+fn fmt_dps(v: f64) -> String {
+    if v.is_finite() {
+        format!("{:.0}", v)
+    } else {
+        "—".to_owned()
+    }
+}
+
+fn section_title(ui: &mut egui::Ui, title: &str, note: &str) {
+    ui.label(RichText::new(title).size(15.0).strong().color(GOLD));
+    if !note.is_empty() {
+        ui.label(RichText::new(note).size(11.0).color(MUTED));
+    }
+    ui.add_space(4.0);
+}
+
+fn weapon_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
+    ui.label(RichText::new("Arma y ataque").strong().color(CYAN));
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Slot");
+        for s in Slot::all() {
+            if ui
+                .selectable_label(form.weapon_slot == s, s.label())
+                .clicked()
+            {
+                form.weapon_slot = s;
+                if let Some(first) = cat.weapon_names(s.label()).into_iter().next() {
+                    form.weapon_name = first.clone();
+                    form.attack_index = cat
+                        .weapon(s.label(), &first)
+                        .map(|w| w.main_idx)
+                        .unwrap_or(0);
+                }
+            }
+        }
+    });
+    let names = cat.weapon_names(form.weapon_slot.label());
+    if combo(ui, "rank_weapon_combo", &mut form.weapon_name, &names) {
+        form.attack_index = cat
+            .weapon(form.weapon_slot.label(), &form.weapon_name)
+            .map(|w| w.main_idx)
+            .unwrap_or(0);
+    }
+    if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
+        ui.horizontal_wrapped(|ui| {
+            if !w.cls.is_empty() {
+                badge(ui, &w.cls, CYAN);
+            }
+            badge(ui, form.weapon_slot.label(), GOLD);
+            if w.incarnon {
+                badge(ui, "Incarnon", GOLD);
+            }
+            if !w.wiki.is_empty() {
+                ui.hyperlink_to("Abrir wiki", &w.wiki);
+            }
+        });
+        if w.entries.len() > 1 {
+            let attack_names: Vec<String> = w
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let n = txtv(e, "AttackName");
+                    if n.is_empty() {
+                        format!("Ataque {}", i + 1)
+                    } else {
+                        n.to_owned()
+                    }
+                })
+                .collect();
+            ui.horizontal(|ui| {
+                ui.label("Modo de ataque");
+                let mut idx = form.attack_index.min(attack_names.len() - 1);
+                if combo_index(ui, "rank_attack_combo", &mut idx, &attack_names) {
+                    form.attack_index = idx;
+                }
+            });
+        }
+    }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(
+            "El ranking usa una build base de 8 mods optimizada para este objetivo (sin arcano, \
+             Exilus, Progenitor ni Incarnon). El Riven ocupa 1 slot y los otros 7 mods se \
+             re-optimizan para cada candidato.",
+        )
+        .size(10.5)
+        .color(MUTED),
+    );
+}
+
+fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
+    ui.label(RichText::new("Objetivo y escenario").strong().color(CYAN));
+    let presets = enemy_presets(cat);
+    let preset_names: Vec<String> = presets.iter().map(|(n, _)| n.clone()).collect();
+    ui.horizontal(|ui| {
+        ui.label("Enemigo");
+        combo(
+            ui,
+            "rank_enemy_preset",
+            &mut form.enemy_preset,
+            &preset_names,
+        );
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Nivel");
+        ui.add(
+            egui::DragValue::new(&mut form.level)
+                .range(1.0..=9999.0)
+                .speed(1.0),
+        );
+        ui.separator();
+        ui.checkbox(&mut form.eximus, "Eximus");
+        ui.checkbox(&mut form.steel_path, "Steel Path");
+        ui.checkbox(&mut form.shield_gate, "Shield gate / recarga enemiga");
+    });
+    ui.horizontal_wrapped(|ui| {
+        weak_selector(ui, "rank_weak_sel", &mut form.weak);
+        ui.separator();
+        ui.checkbox(&mut form.cond, "Mods condicionales");
+        ui.checkbox(&mut form.reload, "Incluir tiempo de recarga");
+    });
+    let enemy = form.preview_enemy(cat);
+    if enemy.is_object() {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let faction = txtv(&enemy, "faction");
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} · nivel {}",
+                    form.enemy_preset,
+                    if faction.is_empty() {
+                        "facción"
+                    } else {
+                        faction
+                    },
+                    fmt_num(numv(&enemy, "level"), 0)
+                ))
+                .color(MUTED),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            stat_line(ui, "Salud", &fmt_num(numv(&enemy, "health"), 0), TEXT);
+            stat_line(ui, "Escudo", &fmt_num(numv(&enemy, "shield"), 0), TEXT);
+            stat_line(ui, "Armadura", &fmt_num(numv(&enemy, "armor"), 0), TEXT);
+            stat_line(ui, "Pool", &fmt_num(numv(&enemy, "pool"), 0), CYAN);
+            stat_line(
+                ui,
+                "DR",
+                &format!("{:.0} %", numv(&enemy, "dr") * 100.0),
+                GOLD,
+            );
+        });
+        let preset_faction = presets
+            .iter()
+            .find(|(n, _)| n == &form.enemy_preset)
+            .map(|(_, v)| txtv(v, "faction").to_owned());
+        if let Some(fac) = preset_faction.as_deref()
+            && let Some(note) = faction_stat_note(cat, fac)
+            && !note.is_empty()
+        {
+            ui.label(RichText::new(note).size(10.5).color(MUTED));
+        }
+    }
+}
+
+fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank]) {
+    egui::ScrollArea::horizontal()
+        .id_salt("rank_positives_scroll")
+        .show(ui, |ui| {
+            egui::Grid::new("rank_positives_grid")
+                .num_columns(6)
+                .striped(true)
+                .spacing(egui::vec2(12.0, 5.0))
+                .show(ui, |ui| {
+                    for h in [
+                        "#",
+                        "Estadística",
+                        "Valor probado",
+                        "DPS",
+                        "TTK",
+                        "Ganancia vs base",
+                    ] {
+                        ui.label(RichText::new(h).strong().color(GOLD));
+                    }
+                    ui.end_row();
+                    for (i, p) in positives.iter().enumerate() {
+                        ui.label(RichText::new(format!("{}", i + 1)).color(MUTED));
+                        ui.label(RichText::new(&p.label).color(if p.spliced {
+                            GOLD
+                        } else {
+                            TEXT
+                        }));
+                        ui.label(fmt_signed(p.value, p.unit));
+                        ui.label(fmt_dps(p.dps));
+                        ui.label(fmt_ttk(p.ttk));
+                        ui.label(
+                            RichText::new(fmt_gain(p.gain_pct)).color(if p.gain_pct >= 0.0 {
+                                GREEN
+                            } else {
+                                ACCENT
+                            }),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn combo_text(c: &PositiveComboRank) -> String {
+    c.entries
+        .iter()
+        .map(|e| format!("{} {}", e.label, fmt_signed(e.value, e.unit)))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank]) {
+    egui::ScrollArea::horizontal()
+        .id_salt("rank_combos_scroll")
+        .show(ui, |ui| {
+            egui::Grid::new("rank_combos_grid")
+                .num_columns(6)
+                .striped(true)
+                .spacing(egui::vec2(12.0, 5.0))
+                .show(ui, |ui| {
+                    for h in ["#", "Forma", "Positivos", "DPS", "TTK", "Ganancia vs base"] {
+                        ui.label(RichText::new(h).strong().color(GOLD));
+                    }
+                    ui.end_row();
+                    for (i, c) in combos.iter().enumerate() {
+                        ui.label(RichText::new(format!("{}", i + 1)).color(MUTED));
+                        badge(ui, c.shape.label(), CYAN);
+                        ui.label(RichText::new(combo_text(c)).color(TEXT));
+                        ui.label(fmt_dps(c.dps));
+                        ui.label(fmt_ttk(c.ttk));
+                        ui.label(
+                            RichText::new(fmt_gain(c.gain_pct)).color(if c.gain_pct >= 0.0 {
+                                GREEN
+                            } else {
+                                ACCENT
+                            }),
+                        );
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn penalty_color(best: f64) -> egui::Color32 {
+    if best >= -1.0 {
+        GREEN
+    } else if best >= -10.0 {
+        GOLD
+    } else {
+        ACCENT
+    }
+}
+
+fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank]) {
+    egui::ScrollArea::horizontal()
+        .id_salt("rank_negatives_scroll")
+        .show(ui, |ui| {
+            egui::Grid::new("rank_negatives_grid")
+                .num_columns(7)
+                .striped(true)
+                .spacing(egui::vec2(12.0, 5.0))
+                .show(ui, |ui| {
+                    for h in [
+                        "#",
+                        "Negativo",
+                        "Mejor tirada",
+                        "Peor tirada",
+                        "Penalización (mejor / peor)",
+                        "DPS / TTK (mejor)",
+                        "Nota",
+                    ] {
+                        ui.label(RichText::new(h).strong().color(GOLD));
+                    }
+                    ui.end_row();
+                    for (i, n) in negatives.iter().enumerate() {
+                        ui.label(RichText::new(format!("{}", i + 1)).color(MUTED));
+                        ui.label(RichText::new(&n.label).color(TEXT));
+                        ui.label(fmt_signed(n.best_value, n.unit));
+                        ui.label(RichText::new(fmt_signed(n.worst_value, n.unit)).color(MUTED));
+                        ui.label(
+                            RichText::new(format!(
+                                "{:+.2} % / {:+.2} %",
+                                n.penalty_best_pct, n.penalty_worst_pct
+                            ))
+                            .color(penalty_color(n.penalty_best_pct)),
+                        );
+                        ui.label(format!("{} / {}", fmt_dps(n.dps_best), fmt_ttk(n.ttk_best)));
+                        ui.label(RichText::new(&n.note).size(11.0).color(MUTED));
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format!("Forma de tirada {}", rec.shape.label()))
+                .size(12.0)
+                .color(MUTED),
+        );
+        badge(ui, rec.shape.label(), CYAN);
+        if rec.gain_pct >= 0.0 {
+            badge(ui, &format!("{} vs base", fmt_gain(rec.gain_pct)), GREEN);
+        }
+    });
+    ui.add_space(4.0);
+    egui::Grid::new("rank_recommendation_grid")
+        .num_columns(1)
+        .spacing(egui::vec2(8.0, 4.0))
+        .show(ui, |ui| {
+            for p in &rec.positives {
+                let text = format!("+ {} {}", p.label, fmt_signed(p.value, p.unit));
+                ui.label(RichText::new(text).strong().color(TEXT));
+                ui.end_row();
+            }
+            if let Some(n) = &rec.negative {
+                let value = rec.negative_value.unwrap_or(n.best_value);
+                ui.label(
+                    RichText::new(format!(
+                        "− {} {} {}",
+                        n.label,
+                        fmt_signed(value, n.unit),
+                        if n.note.is_empty() {
+                            String::new()
+                        } else {
+                            format!("· {}", n.note)
+                        }
+                    ))
+                    .strong()
+                    .color(if n.penalty_best_pct >= -1.0 {
+                        GREEN
+                    } else {
+                        GOLD
+                    }),
+                );
+                ui.end_row();
+            }
+        });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        stat_line(ui, "DPS", &fmt_dps(rec.dps), CYAN);
+        stat_line(ui, "TTK", &fmt_ttk(rec.ttk), TEXT);
+        stat_line(ui, "Ganancia vs base", &fmt_gain(rec.gain_pct), GREEN);
+    });
+    if !rec.note.is_empty() {
+        ui.label(RichText::new(&rec.note).size(11.0).color(MUTED));
+    }
+}
+
+fn wide_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    card(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        add(ui);
+    });
+}
+
+fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str) {
+    wide_card(ui, |ui| {
+        section_title(ui, "Build base sin Riven", "");
+        ui.horizontal_wrapped(|ui| {
+            badge(ui, report.class.label(), GOLD);
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} · {} · {} nivel {}",
+                    report.weapon_name,
+                    report.attack_name,
+                    preset_name,
+                    if report.enemy_faction.is_empty() {
+                        "facción"
+                    } else {
+                        &report.enemy_faction
+                    },
+                    fmt_num(report.enemy_level, 0)
+                ))
+                .color(TEXT),
+            );
+        });
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            stat_tile(ui, "DPS efectivo base", &fmt_dps(report.baseline_dps), CYAN);
+            stat_tile(ui, "TTK base", &fmt_ttk(report.baseline_ttk), TEXT);
+            stat_tile(
+                ui,
+                "Stats positivas evaluadas",
+                &format!("{}", report.positives.len()),
+                GREEN,
+            );
+            stat_tile(
+                ui,
+                "Negativos modelados",
+                &format!("{}", report.negatives.len()),
+                GOLD,
+            );
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "Mods de la build base: {}",
+                report.baseline_mods.join(" · ")
+            ))
+            .size(11.0)
+            .color(MUTED),
+        );
+        ui.label(
+            RichText::new(
+                "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s \
+                 (motor analítico exacto). Los porcentajes comparan siempre contra esta build base \
+                 sin Riven.",
+            )
+            .size(10.5)
+            .color(MUTED),
+        );
+    });
+    ui.add_space(8.0);
+
+    wide_card(ui, |ui| {
+        section_title(
+            ui,
+            "Mejores stats positivas",
+            "Cada stat se probó por separado en un Riven con su valor máximo de +2 -1; el \
+             optimizador elige los otros 7 mods. Las sinergias están en la tabla de combinaciones.",
+        );
+        positive_table(ui, &report.positives);
+    });
+    ui.add_space(8.0);
+
+    if !report.combos.is_empty() {
+        wide_card(ui, |ui| {
+            section_title(
+                ui,
+                "Mejores combinaciones positivas",
+                "Formas +3 -1 / +2 -1: los positivos llevan los valores reforzados por incluir un \
+                 negativo (el negativo elegido se puntúa en la tabla siguiente).",
+            );
+            combos_table(ui, &report.combos);
+        });
+        ui.add_space(8.0);
+    }
+
+    if !report.negatives.is_empty() {
+        wide_card(ui, |ui| {
+            section_title(
+                ui,
+                "Mejores stats negativas",
+                "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva. Se \
+                 optimiza con la mejor tirada del negativo y se recalcula la peor tirada con los \
+                 mismos mods. % negativo = pérdida; % positivo = ganancia.",
+            );
+            negatives_table(ui, &report.negatives);
+            if !report.unmodeled_negatives.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Negativos sin efecto en el DPS modelado")
+                        .strong()
+                        .color(GOLD),
+                );
+                ui.label(
+                    RichText::new(
+                        "Se validan y existen en el juego, pero el motor de daño de un objetivo no \
+                         los usa; pueden afectar a utilidad, puntería o situaciones no modeladas.",
+                    )
+                    .size(10.5)
+                    .color(MUTED),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for n in &report.unmodeled_negatives {
+                        ui.label(
+                            RichText::new(format!("{} ({})", n.label, n.range))
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+    }
+
+    if let Some(rec) = &report.recommendation {
+        wide_card(ui, |ui| {
+            section_title(
+                ui,
+                "Riven recomendado",
+                "Mejor combinación positiva + mejor negativo modelado (al mejor roll) con esta \
+                 configuración de objetivo.",
+            );
+            recommendation_view(ui, rec);
+        });
+        ui.add_space(8.0);
+    }
+}
+
+pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
+    let Some(cat) = app.web else {
+        ui.colored_label(
+            ui.visuals().error_fg_color,
+            "El catálogo del motor exacto no está disponible.",
+        );
+        return;
+    };
+    let loading = app.ranking.loading;
+    let progress = app.ranking.progress.clone();
+    let error = app.ranking.error.clone();
+    let report = app.ranking.report.clone();
+    let started = app.ranking.started;
+    let mut form = app.ranking.form.clone();
+    let before = form.clone();
+    let mut do_start = false;
+    let mut do_cancel = false;
+
+    egui::ScrollArea::vertical()
+        .id_salt("ranking_page_scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Ranking de stats Riven")
+                        .size(24.0)
+                        .color(TEXT),
+                );
+                ui.label(
+                    RichText::new(
+                        "Elige arma y objetivo: el motor exacto puntúa las mejores stats \
+                         positivas, combinaciones y negativas para ese arma.",
+                    )
+                    .color(MUTED),
+                );
+            });
+            ui.add_space(6.0);
+
+            card(ui, |ui| {
+                ui.add_enabled_ui(!loading, |ui| {
+                    if ui.available_width() >= 760.0 {
+                        ui.columns(2, |cols| {
+                            weapon_controls(&mut cols[0], cat, &mut form);
+                            enemy_controls(&mut cols[1], cat, &mut form);
+                        });
+                    } else {
+                        weapon_controls(ui, cat, &mut form);
+                        ui.separator();
+                        enemy_controls(ui, cat, &mut form);
+                    }
+                });
+                ui.add_space(6.0);
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_enabled_ui(!loading, |ui| {
+                        if primary_button(ui, "Rankear stats Riven").clicked() {
+                            do_start = true;
+                        }
+                    });
+                    if loading && secondary_button(ui, "Cancelar").clicked() {
+                        do_cancel = true;
+                    }
+                    if loading {
+                        ui.spinner();
+                        let text = progress
+                            .as_ref()
+                            .map(|p| format!("{} · {}/{}", p.stage, p.done, p.total))
+                            .unwrap_or_else(|| "Preparando ranking…".to_owned());
+                        ui.label(RichText::new(text).color(GOLD));
+                        let elapsed = started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+                        ui.label(RichText::new(format!("{elapsed:.1} s")).color(MUTED));
+                    }
+                });
+                if loading {
+                    ui.label(
+                        RichText::new(
+                            "El ranking ejecuta el optimizador exacto varias veces por candidato \
+                             (cribado analítico + evaluación exacta). Puede tardar unos segundos; \
+                             puedes seguir usando otras pestañas o cancelar.",
+                        )
+                        .size(10.5)
+                        .color(MUTED),
+                    );
+                }
+                if let Some(err) = &error {
+                    ui.add_space(4.0);
+                    ui.colored_label(ui.visuals().error_fg_color, err);
+                }
+            });
+            ui.add_space(8.0);
+
+            if let Some(report) = &report {
+                report_view(ui, report, &form.enemy_preset);
+            } else if !loading && error.is_none() {
+                card(ui, |ui| {
+                    ui.label(
+                        RichText::new("Aún no hay ranking")
+                            .size(15.0)
+                            .strong()
+                            .color(GOLD),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Elige arma, modo de ataque, enemigo y escenario y pulsa «Rankear \
+                             stats Riven». Se probarán todas las estadísticas positivas \
+                             disponibles, sus mejores combinaciones legales y los negativos \
+                             modelados; los atributos de utilidad no modelados se listan aparte.",
+                        )
+                        .color(TEXT),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "El resultado es una estimación con el motor exacto de la webapp para \
+                             el objetivo elegido; no es una tasación de mercado ni una garantía de \
+                             roll legal en todos los detalles de tirada.",
+                        )
+                        .size(11.0)
+                        .color(MUTED),
+                    );
+                });
+            }
+        });
+
+    let form_changed = form != before;
+    app.ranking.form = form;
+    if form_changed && !loading {
+        app.ranking.report = None;
+        app.ranking.error = None;
+    }
+    if do_start {
+        app.start_riven_ranking(ui.ctx());
+    }
+    if do_cancel {
+        app.cancel_riven_ranking();
+    }
+}

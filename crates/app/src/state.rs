@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
+use warframe_core::riven_ranking::{RankingProgress, RivenRankingReport};
 use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::combat::{FightSimResult, fight_sim};
 use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
@@ -27,6 +28,7 @@ pub enum Page {
     Weapons,
     Build,
     Riven,
+    RivenRanking,
     Library,
     Info,
     Changelog,
@@ -39,6 +41,7 @@ impl Page {
             Self::Weapons => "Armas",
             Self::Build => "Build",
             Self::Riven => "Comparar Rivens",
+            Self::RivenRanking => "Ranking Riven",
             Self::Library => "Biblioteca",
             Self::Info => "Info / Modelo",
             Self::Changelog => "Cambios",
@@ -828,6 +831,10 @@ pub enum WorkerMsg {
         result: FightSimResult,
         ms: f64,
     },
+    /// Progress of the weapon-specific Riven stat ranking.
+    RankingProgress(RankingProgress),
+    /// Final Riven stat ranking result (`Ok(None)` when cancelled).
+    Ranking(Result<Option<RivenRankingReport>, String>),
 }
 
 pub struct BuildPageState {
@@ -910,6 +917,147 @@ impl RivenPageState {
             started: None,
             rx: None,
             error: None,
+        }
+    }
+}
+
+/// Config of the weapon-specific Riven stat ranking page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RankingForm {
+    pub weapon_slot: Slot,
+    pub weapon_name: String,
+    pub attack_index: usize,
+    pub enemy_preset: String,
+    pub level: f64,
+    pub eximus: bool,
+    pub steel_path: bool,
+    pub shield_gate: bool,
+    pub weak: f64,
+    pub cond: bool,
+    pub reload: bool,
+}
+
+impl Default for RankingForm {
+    fn default() -> Self {
+        Self {
+            weapon_slot: Slot::Primary,
+            weapon_name: "Strun Wraith".to_owned(),
+            attack_index: 0,
+            enemy_preset: "Lancer".to_owned(),
+            level: 60.0,
+            eximus: false,
+            steel_path: false,
+            shield_gate: false,
+            weak: 0.0,
+            cond: true,
+            reload: true,
+        }
+    }
+}
+
+impl RankingForm {
+    pub fn ensure_weapon(&mut self, cat: &WebCatalog) {
+        let slot = self.weapon_slot.label();
+        if cat.weapon(slot, &self.weapon_name).is_none() {
+            if let Some(first) = cat.weapon_names(slot).into_iter().next() {
+                self.weapon_name = first;
+                self.attack_index = 0;
+            }
+        }
+        if let Some(w) = cat.weapon(slot, &self.weapon_name) {
+            if self.attack_index >= w.entries.len() {
+                self.attack_index = w.main_idx;
+            }
+        }
+        let presets = enemy_presets(cat);
+        if !presets.iter().any(|(n, _)| n == &self.enemy_preset) {
+            if let Some((n, _)) = presets.first() {
+                self.enemy_preset = n.clone();
+            }
+        }
+    }
+
+    pub fn to_ranking_state(&self, cat: &WebCatalog) -> Result<(WebWeapon, BuildState), String> {
+        let weapon = cat
+            .weapon(self.weapon_slot.label(), &self.weapon_name)
+            .ok_or_else(|| "Selecciona un arma válida.".to_owned())?;
+        let idx = self
+            .attack_index
+            .min(weapon.entries.len().saturating_sub(1));
+        let presets = enemy_presets(cat);
+        let preset = presets
+            .iter()
+            .find(|(n, _)| n == &self.enemy_preset)
+            .or_else(|| presets.first())
+            .map(|(_, v)| v.clone())
+            .ok_or_else(|| "No hay enemigos predefinidos en los datos.".to_owned())?;
+        let num = |k: &str, d: f64| preset.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let text = |k: &str| {
+            preset
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        let raw = WebEnemyConfig {
+            faction: text("faction"),
+            health: num("health", 100.0),
+            shield: num("shield", 0.0),
+            armor: num("armor", 0.0),
+            cap: num("armorCap", 0.0),
+            base: num("baseLevel", 1.0),
+        };
+        let cfg = model::normalize_enemy_config(cat, &raw);
+        let mut state = BuildState::default();
+        state.w = Some(weapon.clone());
+        state.idx = idx;
+        state.t = 60.0;
+        state.reload = self.reload;
+        state.cond = self.cond;
+        state.weak = self.weak;
+        state.level = self.level;
+        state.eximus = self.eximus;
+        state.sp = self.steel_path;
+        state.shield_mech = self.shield_gate;
+        state.custom = cfg;
+        Ok((weapon, state))
+    }
+
+    pub fn preview_enemy(&self, cat: &WebCatalog) -> Value {
+        match self.to_ranking_state(cat) {
+            Ok((_, st)) => model::current_enemy(cat, &st),
+            Err(_) => Value::Null,
+        }
+    }
+}
+
+pub struct RankingPageState {
+    pub form: RankingForm,
+    pub report: Option<RivenRankingReport>,
+    pub loading: bool,
+    pub progress: Option<RankingProgress>,
+    pub started: Option<Instant>,
+    pub rx: Option<Receiver<WorkerMsg>>,
+    pub error: Option<String>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl RankingPageState {
+    pub fn new(cat: Option<&WebCatalog>) -> Self {
+        let mut form = RankingForm::default();
+        if let Some(cat) = cat {
+            form.ensure_weapon(cat);
+        }
+        Self {
+            form,
+            report: None,
+            loading: false,
+            progress: None,
+            started: None,
+            rx: None,
+            error: None,
+            cancel: None,
         }
     }
 }
@@ -1027,6 +1175,60 @@ mod tests {
         assert_eq!(rf.arc_state, ArcaneState::default());
         assert!(rf.reload);
         assert_eq!(rf.t, 60.0);
+
+        let old_ranking = r#"{"weapon_slot":"Secondary","weapon_name":"Lex Prime","level":100}"#;
+        let rk: RankingForm = serde_json::from_str(old_ranking).unwrap();
+        assert_eq!(rk.weapon_name, "Lex Prime");
+        assert_eq!(rk.level, 100.0);
+        assert_eq!(rk.enemy_preset, "Lancer");
+        assert!(rk.cond && rk.reload);
+    }
+
+    #[test]
+    fn ranking_form_maps_weapon_enemy_and_scenario() {
+        let cat = catalog().expect("catalog");
+        let mut f = RankingForm::default();
+        f.ensure_weapon(cat);
+        let (w, st) = f.to_ranking_state(cat).unwrap();
+        assert_eq!(w.name, "Strun Wraith");
+        assert_eq!(w.slot, "Primary");
+        assert_eq!(st.idx, w.main_idx);
+        assert_eq!(st.t, 60.0);
+        assert_eq!(st.custom.faction, "Grineer");
+        assert_eq!(st.custom.health, 100.0);
+        assert_eq!(st.custom.armor, 100.0);
+        assert_eq!(st.level, 60.0);
+        assert!(st.reload && st.cond);
+        assert!(!st.rv.on);
+        assert!(st.arc.is_empty());
+
+        f.enemy_preset = "Heavy Gunner".into();
+        f.level = 120.0;
+        f.eximus = true;
+        f.steel_path = true;
+        f.shield_gate = true;
+        f.weak = 50.0;
+        f.cond = false;
+        f.reload = false;
+        let (_, st) = f.to_ranking_state(cat).unwrap();
+        assert_eq!(st.custom.health, 300.0);
+        assert_eq!(st.custom.armor, 500.0);
+        assert_eq!(st.level, 120.0);
+        assert!(st.eximus && st.sp && st.shield_mech);
+        assert_eq!(st.weak, 50.0);
+        assert!(!st.cond && !st.reload);
+
+        // Invalid weapon/preset/attack are repaired by ensure_weapon.
+        f.weapon_slot = Slot::Melee;
+        f.weapon_name = "No existe".into();
+        f.attack_index = 99;
+        f.enemy_preset = "No existe".into();
+        f.ensure_weapon(cat);
+        let (w, st) = f.to_ranking_state(cat).unwrap();
+        assert_eq!(w.slot, "Melee");
+        assert_eq!(f.enemy_preset, "Lancer");
+        assert!(st.idx < w.entries.len());
+        assert!(!f.preview_enemy(cat).is_null());
     }
 
     #[test]

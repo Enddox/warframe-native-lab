@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
@@ -9,6 +10,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use warframe_core::DataStore;
+use warframe_core::riven_ranking::{RankingProgress, rank_riven_stats};
 use warframe_core::web_engine::combat::fight_sim;
 use warframe_core::web_engine::compare::{compare_rivens, riven_has_stats};
 use warframe_core::web_engine::marginal::{
@@ -18,8 +20,8 @@ use warframe_core::web_engine::{WebCatalog, catalog};
 
 use crate::pages;
 use crate::state::{
-    BuildForm, BuildOutcome, BuildPageState, Page, RivenForm, RivenPageState, WorkerMsg,
-    marginal_plan, next_fight_seed, run_build_job,
+    BuildForm, BuildOutcome, BuildPageState, Page, RankingForm, RankingPageState, RivenForm,
+    RivenPageState, WorkerMsg, marginal_plan, next_fight_seed, run_build_job,
 };
 use crate::theme;
 
@@ -32,6 +34,7 @@ pub struct WarframeApp {
     pub weapons: pages::weapons::WeaponsPageState,
     pub build: BuildPageState,
     pub riven: RivenPageState,
+    pub ranking: RankingPageState,
     pub show_about: bool,
 }
 
@@ -42,6 +45,7 @@ struct PersistedState {
     weapons: pages::weapons::WeaponsPageState,
     build_form: Option<BuildForm>,
     riven_form: Option<RivenForm>,
+    ranking_form: Option<RankingForm>,
 }
 
 impl WarframeApp {
@@ -64,6 +68,7 @@ impl WarframeApp {
             weapons: pages::weapons::WeaponsPageState::new(),
             build: BuildPageState::new(web),
             riven: RivenPageState::new(web),
+            ranking: RankingPageState::new(web),
             data,
             web,
             data_error,
@@ -108,6 +113,13 @@ impl WarframeApp {
                     app.riven.form.ensure_weapon(cat);
                 }
                 app.riven.result = None;
+            }
+            if let Some(form) = saved.ranking_form {
+                app.ranking.form = form;
+                if let Some(cat) = app.web {
+                    app.ranking.form.ensure_weapon(cat);
+                }
+                app.ranking.report = None;
             }
         }
         app
@@ -395,6 +407,48 @@ impl WarframeApp {
                 }
             }
         }
+        if let Some(rx) = self.ranking.rx.take() {
+            loop {
+                match rx.try_recv() {
+                    Ok(WorkerMsg::RankingProgress(p)) => {
+                        if self.ranking.loading {
+                            self.ranking.progress = Some(p);
+                        }
+                    }
+                    Ok(WorkerMsg::Ranking(res)) => {
+                        self.ranking.rx = None;
+                        self.ranking.loading = false;
+                        self.ranking.progress = None;
+                        self.ranking.cancel = None;
+                        match res {
+                            Ok(Some(r)) => {
+                                self.ranking.report = Some(r);
+                                self.ranking.error = None;
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.ranking.error = Some(e),
+                        }
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(TryRecvError::Empty) => {
+                        self.ranking.rx = Some(rx);
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.ranking.rx = None;
+                        self.ranking.loading = false;
+                        self.ranking.progress = None;
+                        self.ranking.cancel = None;
+                        self.ranking.error = Some(
+                            "El hilo del ranking terminó sin devolver resultado. Prueba otra vez."
+                                .to_owned(),
+                        );
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     pub fn start_build(&mut self, ctx: &egui::Context, exhaustive: bool) {
@@ -501,6 +555,62 @@ impl WarframeApp {
         });
     }
 
+    pub fn start_riven_ranking(&mut self, ctx: &egui::Context) {
+        if self.ranking.loading {
+            return;
+        }
+        self.ranking.error = None;
+        self.ranking.report = None;
+        self.ranking.progress = None;
+        let Some(cat) = self.web else {
+            self.ranking.error =
+                Some("El catálogo del motor exacto no está disponible.".to_owned());
+            ctx.request_repaint();
+            return;
+        };
+        let state = match self.ranking.form.to_ranking_state(cat) {
+            Ok((_, st)) => st,
+            Err(e) => {
+                self.ranking.error = Some(e);
+                ctx.request_repaint();
+                return;
+            }
+        };
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_worker = cancel.clone();
+        let tx_progress = Mutex::new(tx.clone());
+        let progress_ctx = ctx.clone();
+        let on_progress = move |p: RankingProgress| {
+            if let Ok(tx) = tx_progress.lock() {
+                let _ = tx.send(WorkerMsg::RankingProgress(p));
+            }
+            progress_ctx.request_repaint();
+        };
+        self.ranking.started = Some(std::time::Instant::now());
+        self.ranking.loading = true;
+        self.ranking.rx = Some(rx);
+        self.ranking.cancel = Some(cancel);
+        let ctx_worker = ctx.clone();
+        let job = move || {
+            let cancelled = move || cancel_worker.load(Ordering::Relaxed);
+            rank_riven_stats(cat, &state, &on_progress, &cancelled)
+        };
+        thread::spawn(move || {
+            let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
+                Err("El ranking de Rivens falló inesperadamente. Prueba otra vez.".to_owned())
+            });
+            let _ = tx.send(WorkerMsg::Ranking(res));
+            ctx_worker.request_repaint();
+        });
+    }
+
+    pub fn cancel_riven_ranking(&mut self) {
+        if let Some(cancel) = &self.ranking.cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn elapsed_secs(&self, started: Option<std::time::Instant>) -> f64 {
         started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0)
     }
@@ -511,6 +621,7 @@ impl WarframeApp {
             weapons: self.weapons.clone(),
             build_form: Some(self.build.form.clone()),
             riven_form: Some(self.riven.form.clone()),
+            ranking_form: Some(self.ranking.form.clone()),
         }
     }
 }
@@ -519,7 +630,7 @@ impl WarframeApp {
     /// Draws the whole app (top nav, current page, status bar and About modal).
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.poll_workers(ui.ctx());
-        let loading = self.build.loading || self.riven.loading;
+        let loading = self.build.loading || self.riven.loading || self.ranking.loading;
         if loading || self.build.marginal_running || self.build.fight_running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(80));
@@ -597,6 +708,7 @@ impl WarframeApp {
                 Page::Weapons => pages::weapons::show(self, ui),
                 Page::Build => pages::build::show(self, ui),
                 Page::Riven => pages::riven::show(self, ui),
+                Page::RivenRanking => pages::riven_ranking::show(self, ui),
                 Page::Library => pages::library::show(self, ui),
                 Page::Info => pages::info::show(self, ui),
                 Page::Changelog => pages::changelog::show(self, ui),
@@ -650,6 +762,7 @@ fn nav_tabs(ui: &mut egui::Ui, current: &mut Page) {
         Page::Weapons,
         Page::Build,
         Page::Riven,
+        Page::RivenRanking,
         Page::Library,
         Page::Info,
         Page::Changelog,

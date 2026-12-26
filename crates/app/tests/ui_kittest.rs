@@ -12,6 +12,12 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use warframe_core::Slot;
 use warframe_core::riven::RivenStats;
+use warframe_core::riven_ranking::{
+    NegativeStatRank, PositiveComboEntry, PositiveComboRank, PositiveStatRank, RivenRankingReport,
+    RivenRecommendation, UnmodeledNegative,
+};
+use warframe_core::riven_shapes::RivenShape;
+use warframe_core::riven_stats::RivenClass;
 use warframe_core::web_engine::catalog;
 use warframe_native::app::WarframeApp;
 use warframe_native::state::Page;
@@ -136,6 +142,11 @@ fn navigation_tabs_and_about_modal() {
             "Comparar Rivens",
             Page::Riven,
             "Arma, enemigo y condiciones",
+        ),
+        (
+            "Ranking Riven",
+            Page::RivenRanking,
+            "Ranking de stats Riven",
         ),
         ("Biblioteca", Page::Library, "Biblioteca de mods y arcanos"),
         ("Info / Modelo", Page::Info, "Arquitectura"),
@@ -453,6 +464,156 @@ fn riven_compare_validation_and_start() {
 }
 
 #[test]
+fn ranking_page_controls_and_initial_state() {
+    let mut h = page_harness(Page::RivenRanking);
+    assert_label(&h, "Ranking de stats Riven");
+    assert_label(&h, "Arma y ataque");
+    assert_label(&h, "Objetivo y escenario");
+    assert_label(&h, "Enemigo");
+    assert_label(&h, "Nivel");
+    assert_label(&h, "Aún no hay ranking");
+    assert_role_label(&h, Role::Button, "Rankear stats Riven");
+    assert!(!has_label(&h, "Riven recomendado"));
+    assert!(!h.state().ranking.loading);
+    assert_eq!(h.state().ranking.form.weapon_name, "Strun Wraith");
+    assert_eq!(h.state().ranking.form.enemy_preset, "Lancer");
+
+    // The form can switch weapon/slot and the page still renders its controls.
+    h.state_mut().ranking.form.weapon_slot = Slot::Melee;
+    h.state_mut().ranking.form.weapon_name = "Skana Prime".to_owned();
+    h.state_mut().ranking.form.attack_index = 0;
+    h.state_mut().ranking.form.weak = 50.0;
+    h.run();
+    assert_label(&h, "Ranking de stats Riven");
+    assert_eq!(h.state().ranking.form.weapon_name, "Skana Prime");
+    assert_eq!(h.state().ranking.form.weak, 50.0);
+}
+
+#[test]
+fn ranking_report_view_renders_tables() {
+    fn sample_report() -> RivenRankingReport {
+        let entries = vec![
+            PositiveComboEntry {
+                id: "dmg".into(),
+                label: "Daño".into(),
+                value: 203.8,
+                unit: "%",
+                spliced: false,
+            },
+            PositiveComboEntry {
+                id: "cd".into(),
+                label: "Daño crítico".into(),
+                value: 111.4,
+                unit: "%",
+                spliced: false,
+            },
+            PositiveComboEntry {
+                id: "ms".into(),
+                label: "Multishot".into(),
+                value: 148.1,
+                unit: "%",
+                spliced: false,
+            },
+        ];
+        let neg = NegativeStatRank {
+            id: "dur".into(),
+            label: "Duración estado".into(),
+            unit: "%",
+            best_value: -81.0,
+            worst_value: -99.0,
+            penalty_best_pct: 0.0,
+            penalty_worst_pct: -0.03,
+            dps_best: 103687.0,
+            ttk_best: 0.083,
+            note: String::new(),
+        };
+        RivenRankingReport {
+            weapon_name: "Strun Wraith".into(),
+            slot: "Primary".into(),
+            attack_name: "Normal Attack".into(),
+            class: RivenClass::Shotgun,
+            enemy_name: "Lancer".into(),
+            enemy_faction: "Grineer".into(),
+            enemy_level: 60.0,
+            baseline_dps: 42141.0,
+            baseline_ttk: 0.204,
+            baseline_mods: vec!["Galvanized Hell".into(), "Galvanized Savvy".into()],
+            positives: vec![
+                PositiveStatRank {
+                    id: "dmg".into(),
+                    label: "Daño".into(),
+                    value: 269.0,
+                    unit: "%",
+                    shape: RivenShape::TwoOne,
+                    dps: 57248.0,
+                    ttk: 0.151,
+                    gain_pct: 35.85,
+                    spliced: false,
+                },
+                PositiveStatRank {
+                    id: "elv:Viral".into(),
+                    label: "Elemento Viral (spliced)".into(),
+                    value: 147.0,
+                    unit: "%",
+                    shape: RivenShape::TwoOne,
+                    dps: 48840.0,
+                    ttk: 0.176,
+                    gain_pct: 15.9,
+                    spliced: true,
+                },
+            ],
+            combos: vec![PositiveComboRank {
+                shape: RivenShape::ThreeOne,
+                entries: entries.clone(),
+                dps: 103687.0,
+                ttk: 0.083,
+                gain_pct: 146.05,
+            }],
+            negatives: vec![neg.clone()],
+            unmodeled_negatives: vec![UnmodeledNegative {
+                label: "Munición máxima".into(),
+                range: "-89.1 a -48.1 %".into(),
+            }],
+            recommendation: Some(RivenRecommendation {
+                shape: RivenShape::ThreeOne,
+                positives: entries,
+                negative: Some(neg),
+                negative_value: Some(-81.0),
+                dps: 103687.0,
+                ttk: 0.083,
+                gain_pct: 146.05,
+                note: "Forma +3 -1: negativos al mejor roll (-81%).".into(),
+            }),
+        }
+    }
+
+    let mut h = page_harness(Page::RivenRanking);
+    h.state_mut().ranking.report = Some(sample_report());
+    h.run();
+    assert_label(&h, "Build base sin Riven");
+    assert_label(&h, "Mejores stats positivas");
+    assert_label(&h, "Mejores combinaciones positivas");
+    assert_label(&h, "Mejores stats negativas");
+    assert_label(&h, "Riven recomendado");
+    assert_label(&h, "Negativos sin efecto en el DPS modelado");
+    assert_label(&h, "+146.05 %");
+    assert!(
+        h.query_all_by_label_contains("Daño crítico +111.4%")
+            .next()
+            .is_some()
+    );
+    assert_label(&h, "Munición máxima (-89.1 a -48.1 %)");
+
+    // The report also renders at the minimum window size without panicking.
+    let mut small = harness(980.0, 640.0, 1.0);
+    small.state_mut().page = Page::RivenRanking;
+    small.state_mut().ranking.report = Some(sample_report());
+    small.run();
+    assert_label(&small, "Mejores stats negativas");
+    assert_label(&small, "Riven recomendado");
+}
+
+#[test]
 fn library_search_and_arcane_tab() {
     let mut h = page_harness(Page::Library);
 
@@ -601,6 +762,14 @@ fn layout_pages_across_sizes_and_zoom() {
         assert_label(&h, "Riven A");
         assert_label(&h, "Riven B");
         assert_label(&h, "Aún no hay comparación");
+
+        // Ranking de stats Riven
+        h.state_mut().page = Page::RivenRanking;
+        h.run();
+        assert_label(&h, "Ranking de stats Riven");
+        assert_label(&h, "Aún no hay ranking");
+        assert_label(&h, "Objetivo y escenario");
+        assert_role_label(&h, Role::Button, "Rankear stats Riven");
 
         // Biblioteca
         h.state_mut().page = Page::Library;
