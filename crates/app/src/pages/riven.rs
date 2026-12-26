@@ -14,8 +14,8 @@ use crate::app::WarframeApp;
 use crate::state::{RivenForm, faction_keys, faction_stat_note, riven_state_from_stats};
 use crate::theme::{ACCENT, BORDER, CARD, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    arcane_slot, badge, card, combo, combo_index, fmt_num, primary_button, riven_form, stat_line,
-    stat_tile, weak_selector,
+    arcane_slot, badge, card, combo, combo_index, combo_search, fmt_num, primary_button,
+    riven_form, stat_line, stat_tile, weak_selector,
 };
 
 fn num(v: &Value, k: &str) -> f64 {
@@ -154,31 +154,22 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
             }
         });
         let names = cat.weapon_names(form.weapon_slot.label());
-        egui::ComboBox::from_id_salt("riven_weapon_combo")
-            .width(280.0)
-            .selected_text(form.weapon_name.clone())
-            .show_ui(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        for name in &names {
-                            if ui
-                                .selectable_label(form.weapon_name == *name, name)
-                                .clicked()
-                            {
-                                form.weapon_name = name.clone();
-                                form.attack_index = cat
-                                    .weapon(form.weapon_slot.label(), name)
-                                    .map(|w| w.main_idx)
-                                    .unwrap_or(0);
-                                form.arcane_name.clear();
-                                form.progenitor.clear();
-                                form.incarnon = [-1, -1, -1];
-                                dirty = true;
-                            }
-                        }
-                    });
-            });
+        if combo_search(
+            ui,
+            "riven_weapon_combo",
+            &mut form.weapon_name,
+            &names,
+            280.0,
+        ) {
+            form.attack_index = cat
+                .weapon(form.weapon_slot.label(), &form.weapon_name)
+                .map(|w| w.main_idx)
+                .unwrap_or(0);
+            form.arcane_name.clear();
+            form.progenitor.clear();
+            form.incarnon = [-1, -1, -1];
+            dirty = true;
+        }
         if let Some(w) = cat.weapon(form.weapon_slot.label(), &form.weapon_name) {
             ui.horizontal_wrapped(|ui| {
                 if !w.cls.is_empty() {

@@ -14,13 +14,13 @@ use warframe_core::web_engine::{WebCatalog, calc_entry, dynamic_buff_report};
 
 use crate::app::WarframeApp;
 use crate::state::{
-    BuildForm, BuildOutcome, budget_from_number, enemy_presets, exilus_names, faction_keys,
-    faction_stat_note, forced_mod_options_for, mod_note, riven_state_from_stats,
+    BuildForm, BuildOutcome, budget_from_number, exilus_names, faction_stat_note,
+    forced_mod_options_for, mod_note, riven_state_from_stats,
 };
 use crate::theme::{ACCENT, BORDER, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    arcane_slot, badge, bar_row, card, combo, combo_index, fmt_num, fmt_pct, primary_button,
-    riven_form, stat_line, stat_tile, weak_selector,
+    arcane_slot, badge, bar_row, card, combo, combo_index, combo_search, enemy_picker, fmt_num,
+    fmt_pct, primary_button, riven_form, stat_line, stat_tile, weak_selector,
 };
 
 fn num(v: &Value, k: &str) -> f64 {
@@ -32,187 +32,30 @@ fn txt<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 fn weapon_combo(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut BuildForm) -> bool {
-    let mut changed_weapon = false;
     let names = cat.weapon_names(form.weapon_slot.label());
-    egui::ComboBox::from_id_salt("build_weapon_combo")
-        .width(280.0)
-        .selected_text(form.weapon_name.clone())
-        .show_ui(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(280.0)
-                .show(ui, |ui| {
-                    for name in &names {
-                        if ui
-                            .selectable_label(form.weapon_name == *name, name)
-                            .clicked()
-                        {
-                            form.weapon_name = name.clone();
-                            form.attack_index = cat
-                                .weapon(form.weapon_slot.label(), name)
-                                .map(|w| w.main_idx)
-                                .unwrap_or(0);
-                            form.arcane_name.clear();
-                            form.exilus_name.clear();
-                            form.progenitor.clear();
-                            form.incarnon = [-1, -1, -1];
-                            form.forced_names.clear();
-                            changed_weapon = true;
-                        }
-                    }
-                });
-        });
-    changed_weapon
+    if combo_search(
+        ui,
+        "build_weapon_combo",
+        &mut form.weapon_name,
+        &names,
+        280.0,
+    ) {
+        form.attack_index = cat
+            .weapon(form.weapon_slot.label(), &form.weapon_name)
+            .map(|w| w.main_idx)
+            .unwrap_or(0);
+        form.arcane_name.clear();
+        form.exilus_name.clear();
+        form.progenitor.clear();
+        form.incarnon = [-1, -1, -1];
+        form.forced_names.clear();
+        return true;
+    }
+    false
 }
 
 fn enemy_panel(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut BuildForm) -> bool {
-    let mut changed = false;
-    let presets = enemy_presets(cat);
-    let mut preset_options = vec!["Personalizado".to_owned()];
-    preset_options.extend(presets.iter().map(|(name, _)| name.clone()));
-    let mut preset_sel = form
-        .enemy
-        .preset
-        .and_then(|i| presets.get(i).map(|(name, _)| name.clone()))
-        .unwrap_or_else(|| "Personalizado".to_owned());
-    if combo(ui, "enemy_preset", &mut preset_sel, &preset_options) {
-        if preset_sel == "Personalizado" {
-            form.enemy.preset = None;
-            form.enemy.name = "Custom enemy".to_owned();
-        } else if let Some(idx) = presets.iter().position(|(name, _)| *name == preset_sel) {
-            let keep_level = form.enemy.level;
-            let keep_ex = form.enemy.eximus;
-            let keep_sp = form.enemy.steel_path;
-            let keep_sg = form.enemy.shield_gate;
-            let p = &presets[idx].1;
-            form.enemy = warframe_core::enemy::EnemyConfig {
-                preset: Some(idx),
-                name: txt(p, "name").to_owned(),
-                faction: txt(p, "faction").to_owned(),
-                health: num(p, "health"),
-                shield: num(p, "shield"),
-                armor: num(p, "armor"),
-                armor_cap: num(p, "armorCap"),
-                base_level: {
-                    let v = num(p, "baseLevel");
-                    if v != 0.0 { v } else { 1.0 }
-                },
-                weak_mult: 3.0,
-                level: keep_level,
-                eximus: keep_ex,
-                steel_path: keep_sp,
-                shield_gate: keep_sg,
-            };
-        }
-        changed = true;
-    }
-    let faction_options = faction_keys(cat);
-    ui.horizontal(|ui| {
-        ui.label("Facción");
-        let mut faction = form.enemy.faction.clone();
-        if combo(ui, "enemy_faction", &mut faction, &faction_options) {
-            form.enemy.faction = faction;
-            form.enemy.preset = None;
-            if !model::faction_supports_shield(cat, &form.enemy.faction) {
-                form.enemy.shield = 0.0;
-            }
-            if !model::faction_supports_armor(cat, &form.enemy.faction) {
-                form.enemy.armor = 0.0;
-                form.enemy.armor_cap = 0.0;
-            }
-            changed = true;
-        }
-        ui.label(RichText::new(format!("Nivel {}", form.enemy.level.round() as i32)).color(GOLD));
-    });
-    let faction_shield = model::faction_supports_shield(cat, &form.enemy.faction);
-    let faction_armor = model::faction_supports_armor(cat, &form.enemy.faction);
-
-    egui::Grid::new("enemy_fields_grid")
-        .num_columns(4)
-        .spacing(egui::vec2(10.0, 6.0))
-        .show(ui, |ui| {
-            ui.label("Salud base");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut form.enemy.health)
-                        .range(1.0..=1e9)
-                        .speed(5.0),
-                )
-                .changed()
-            {
-                form.enemy.preset = None;
-                changed = true;
-            }
-            ui.label("Escudo base");
-            let resp = ui.add_enabled(
-                faction_shield,
-                egui::DragValue::new(&mut form.enemy.shield)
-                    .range(0.0..=1e9)
-                    .speed(5.0),
-            );
-            if resp.changed() {
-                form.enemy.preset = None;
-                changed = true;
-            }
-            ui.end_row();
-
-            ui.label("Armadura base");
-            let resp = ui.add_enabled(
-                faction_armor,
-                egui::DragValue::new(&mut form.enemy.armor)
-                    .range(0.0..=1e6)
-                    .speed(5.0),
-            );
-            if resp.changed() {
-                form.enemy.preset = None;
-                changed = true;
-            }
-            ui.label("Tope armadura");
-            let resp = ui.add_enabled(
-                faction_armor,
-                egui::DragValue::new(&mut form.enemy.armor_cap)
-                    .range(0.0..=100000.0)
-                    .speed(5.0),
-            );
-            if resp.changed() {
-                form.enemy.preset = None;
-                changed = true;
-            }
-            ui.end_row();
-
-            ui.label("Nivel base");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut form.enemy.base_level)
-                        .range(1.0..=9999.0)
-                        .speed(1.0),
-                )
-                .changed()
-            {
-                form.enemy.preset = None;
-                changed = true;
-            }
-            ui.label("Nivel");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut form.enemy.level)
-                        .range(1.0..=9999.0)
-                        .speed(1.0),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-            ui.end_row();
-        });
-    ui.horizontal_wrapped(|ui| {
-        changed |= ui.checkbox(&mut form.enemy.eximus, "Eximus").changed();
-        changed |= ui
-            .checkbox(&mut form.enemy.steel_path, "Steel Path (+100 niveles)")
-            .changed();
-        changed |= ui
-            .checkbox(&mut form.enemy.shield_gate, "Shield gate / recarga enemiga")
-            .changed();
-    });
+    let mut changed = enemy_picker(ui, "build", cat, &mut form.enemy);
     ui.horizontal_wrapped(|ui| {
         changed |= weak_selector(ui, "build_weak_sel", &mut form.weak);
     });

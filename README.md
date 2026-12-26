@@ -31,7 +31,7 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
   - Búsqueda normal (haz analítico + cribado determinista + carrera Monte Carlo adaptativa) o **búsqueda exhaustiva** con presupuesto Fast/Deep/Maximum/Complete, progreso y cancelación.
   - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods elegidos con **marginal `% DPS ± IC 95 %` por slot** (estudio emparejado con `fightSim` y semillas comunes), ranuras Exilus/Arcano, orden de elementos y elementos resultantes, sets activos, «Stock vs. construida», estados y procs con efecto dinámico, y **Simulación de pelea** con muertes y rango P10–P90, TTK simulado, primera muerte, daño efectivo, crítico, recargas, stacks dinámicos observados, reparto de daño, gráfica DPS/s y botón «Ejecutar de nuevo».
 - **Comparador de Rivens**: dos Rivens completos con el mismo formulario de 36 estadísticas y validación por clase, objetivo y condiciones propios, arma/ataque, Incarnon EVO2–EVO4 y ranura de arcano con sus controles condicionales. Cada Riven se optimiza con sus mejores 7 mods y ambos se comparan con estudios emparejados de semillas comunes; la UI muestra veredicto con IC 95 % (gana A, gana B o empate), ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio de cada Riven, mods elegidos, elementos y nota metodológica.
-- **Ranking de stats Riven (por arma)**: elige arma, modo de ataque, enemigo, escenario y **modo de ranking**:
+- **Ranking de stats Riven (por arma)**: elige arma, modo de ataque, enemigo (preset o **Personalizado** con facción, salud, escudo, armadura, tope de armadura y nivel base, igual que en Build), escenario y **modo de ranking**:
   - **Con build optimizada**: optimiza una build base de 8 mods sin Riven; cada candidato ocupa 1 slot y el optimizador exacto elige los otros 7 mods.
   - **Solo Riven (sin otros mods)**: el Riven candidato es el único mod equipado; la base es el arma sin mods (cálculo casi instantáneo).
 
@@ -43,7 +43,7 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
 - **Biblioteca**: 409 mods y 51 arcanos con búsqueda, filtros, estado de modelado y enlace wiki.
 - **Info / Modelo** y **Cambios**: explicación del motor, límites reales y historial.
 - **Persistencia**: formularios de Build, Rivens y Ranking Riven, página y filtros del catálogo se guardan con el almacenamiento de eframe.
-- **Interfaz**: tema oscuro inspirado en Warframe; todos los cálculos pesados (optimización, exhaustiva, análisis, `fightSim`, marginales y comparaciones) corren en hilos con canal de resultados y `ctx.request_repaint()`, nunca en el hilo de UI.
+- **Interfaz**: tema oscuro inspirado en Warframe; todos los cálculos pesados (optimización, exhaustiva, análisis, `fightSim`, marginales y comparaciones) corren en hilos con canal de resultados y `ctx.request_repaint()`, nunca en el hilo de UI. Los desplegables largos (armas en Build/Comparar/Ranking, enemigos predefinidos, mods forzados…) incluyen un campo **«Escribe para buscar…»** que filtra al escribir (sin distinguir mayúsculas ni tildes); Intro elige la primera coincidencia.
 
 ![Catálogo de armas](docs/screenshots/weapons.png)
 ![Comparador de Rivens](docs/screenshots/riven-compare.png)
@@ -135,7 +135,7 @@ El detalle completo está en [`docs/model.md`](docs/model.md). En resumen:
 - `crates/core/tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, límites por clase, conversión de Facción ×1.36–1.74 → +36–74 %, signo de Retroceso, selectores de elemento/facción, mapeo `status_damage`/`weak_point_*` al motor y efecto en DPS; más 2 tests unitarios en `riven_stats.rs`.
 - `crates/core/tests/riven_ranking.rs`: pruebas de los rangos exactos por forma de tirada, cancelación, ranking en modo **Solo Riven** (rápido, se ejecuta siempre) y una prueba completa del modo **Con build** (ignorada por lenta; se ejecuta en release con `--ignored`, ~40 s) del ranking de Strun Wraith contra Lancer: orden de positivas, legalidad de combinaciones, orden de negativas y Riven recomendado.
 - `crates/core/tests/engine.rs`: 9 pruebas históricas del motor antiguo (datos, catálogo, analítico, optimizador, Riven, exhaustiva).
-- `crates/app`: 15 pruebas unitarias (mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas, estadísticas y validación de Rivens, formulario de ranking) y 9 pruebas de UI con `egui_kittest` (navegación, Armas, Build, Rivens, Ranking Riven con tablas de ejemplo, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 %).
+- `crates/app`: 15 pruebas unitarias (mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas, estadísticas y validación de Rivens, formulario de ranking con enemigo personalizado) y 10 pruebas de UI con `egui_kittest` (navegación, Armas, Build, Rivens, Ranking Riven con tablas de ejemplo, buscador del desplegable de armas escribiendo y con Intro, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 %).
 - Verificación real de los flujos Auto en release: Skana + Auto arcanos elige `Melee Retaliation`; Kuva Nukor + Auto Progenitor elige `Cold`.
 - Auditoría real de la app en Windows (1320×860, 980×640 y zoom 150 %): catálogo, Build completa con marginales y simulación, Comparador de Rivens e Info.
 

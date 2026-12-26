@@ -37,7 +37,7 @@ Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026 y se embeb
 
 ### Ranking de stats Riven por arma (`riven_ranking.rs`)
 
-`rank_riven_stats` puntúa las estadísticas de Riven para un arma, ataque y objetivo concretos con el optimizador exacto, en dos modos (`RankingMode`):
+`rank_riven_stats` puntúa las estadísticas de Riven para un arma, ataque y objetivo concretos con el optimizador exacto, en dos modos (`RankingMode`). El enemigo usa el mismo editor que Build: preset de `enemies.json` o «Personalizado» con facción, salud/escudo/armadura/tope/nivel base propios (el formulario guarda un `EnemyConfig` completo).
 
 - **`WithBuild` (con build optimizada)**: cada candidato se evalúa con `optimize` + `finish` (el Riven ocupa un slot fijo y el optimizador elige los otros 7 mods). La base es la mejor build de 8 mods sin Riven.
 - **`RivenOnly` (solo Riven)**: el candidato es el único mod equipado y se evalúa directamente con `evaluate_build` (sin optimizador). La base es el arma sin mods. Es casi instantáneo.

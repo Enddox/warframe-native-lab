@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serde_json::Value;
+use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
 use warframe_core::riven_stats::{
     RIVEN_ELEMENTS, RIVEN_FACTIONS, RIVEN_STATS, RivenClass, RivenGroup, RivenStatDef,
@@ -9,6 +10,7 @@ use warframe_core::riven_stats::{
 use warframe_core::web_engine::model::{self, ArcaneState};
 use warframe_core::web_engine::{WebCatalog, WebWeapon};
 
+use crate::state::{enemy_from_preset, enemy_presets, faction_keys};
 use crate::theme::{ACCENT, BORDER, CARD, CYAN, GOLD, MUTED, TEXT};
 
 pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -35,7 +37,118 @@ pub fn secondary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(TEXT)))
 }
 
+fn normalize_search(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect()
+}
+
+/// Searchable combo box: the popup starts with a text field that filters the options as you type
+/// (case- and accent-insensitive). Clicking an option selects it and closes the popup; Enter
+/// selects the first matching option. Escape or clicking outside closes without changing.
+pub fn combo_search(
+    ui: &mut egui::Ui,
+    id: &str,
+    selected: &mut String,
+    options: &[String],
+    width: f32,
+) -> bool {
+    let mut changed = false;
+    let open_key = egui::Id::new((id, "open"));
+    let query_key = egui::Id::new((id, "query"));
+    let search_id = egui::Id::new((id, "search"));
+    let was_open = ui.data(|d| d.get_temp::<bool>(open_key).unwrap_or(false));
+    let mut open_now = false;
+    let mut pick: Option<String> = None;
+    egui::ComboBox::from_id_salt(id)
+        .width(width)
+        .height(340.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .selected_text(if selected.is_empty() {
+            "(ninguno)".to_owned()
+        } else {
+            selected.clone()
+        })
+        .show_ui(ui, |ui| {
+            open_now = true;
+            let mut query = ui.data(|d| d.get_temp::<String>(query_key).unwrap_or_default());
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut query)
+                    .id(search_id)
+                    .hint_text("Escribe para buscar…")
+                    .desired_width((width - 8.0).max(120.0)),
+            );
+            if !was_open {
+                edit.request_focus();
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let needle = normalize_search(query.trim());
+            let filtered: Vec<&String> = options
+                .iter()
+                .filter(|o| needle.is_empty() || normalize_search(o).contains(&needle))
+                .collect();
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt((id, "scroll"))
+                .max_height(250.0)
+                .show(ui, |ui| {
+                    if filtered.is_empty() {
+                        ui.label(RichText::new("Sin resultados").color(MUTED));
+                    }
+                    for opt in &filtered {
+                        if ui
+                            .selectable_label(*opt == selected, opt.as_str())
+                            .clicked()
+                        {
+                            pick = Some((*opt).clone());
+                        }
+                    }
+                });
+            if enter {
+                if let Some(first) = filtered.first() {
+                    pick = Some((*first).clone());
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(query_key, query));
+            if pick.is_some() {
+                ui.close();
+            }
+        });
+    if let Some(opt) = pick {
+        if *selected != opt {
+            *selected = opt;
+            changed = true;
+        }
+    }
+    if open_now && changed {
+        ui.data_mut(|d| {
+            d.insert_temp(open_key, false);
+            d.insert_temp(query_key, String::new());
+        });
+    } else if open_now {
+        ui.data_mut(|d| d.insert_temp(open_key, true));
+    } else if was_open {
+        ui.data_mut(|d| {
+            d.insert_temp(open_key, false);
+            d.insert_temp(query_key, String::new());
+        });
+    }
+    changed
+}
+
 pub fn combo(ui: &mut egui::Ui, id: &str, selected: &mut String, options: &[String]) -> bool {
+    if options.len() >= 10 {
+        return combo_search(ui, id, selected, options, 220.0);
+    }
     let mut changed = false;
     egui::ComboBox::from_id_salt(id)
         .width(220.0)
@@ -51,6 +164,169 @@ pub fn combo(ui: &mut egui::Ui, id: &str, selected: &mut String, options: &[Stri
                 }
             }
         });
+    changed
+}
+
+/// Enemy selector shared by Build and Ranking Riven: preset combo (with «Personalizado»),
+/// faction, base health/shield/armor/armor cap/base level, level and scenario toggles.
+/// Returns true when any value changed.
+pub fn enemy_picker(
+    ui: &mut egui::Ui,
+    id_prefix: &str,
+    cat: &WebCatalog,
+    enemy: &mut FormEnemyConfig,
+) -> bool {
+    let mut changed = false;
+    let presets = enemy_presets(cat);
+    let mut preset_options = vec!["Personalizado".to_owned()];
+    preset_options.extend(presets.iter().map(|(name, _)| name.clone()));
+    let mut preset_sel = enemy
+        .preset
+        .and_then(|i| presets.get(i).map(|(name, _)| name.clone()))
+        .unwrap_or_else(|| "Personalizado".to_owned());
+    ui.horizontal(|ui| {
+        ui.label("Enemigo");
+        if combo(
+            ui,
+            &format!("{id_prefix}_enemy_preset"),
+            &mut preset_sel,
+            &preset_options,
+        ) {
+            if preset_sel == "Personalizado" {
+                enemy.preset = None;
+                enemy.name = "Custom enemy".to_owned();
+            } else if let Some(idx) = presets.iter().position(|(name, _)| *name == preset_sel) {
+                *enemy = enemy_from_preset(
+                    &presets[idx].1,
+                    idx,
+                    enemy.level,
+                    enemy.eximus,
+                    enemy.steel_path,
+                    enemy.shield_gate,
+                );
+            }
+            changed = true;
+        }
+    });
+    let faction_options = faction_keys(cat);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Facción");
+        let mut faction = enemy.faction.clone();
+        if combo(
+            ui,
+            &format!("{id_prefix}_enemy_faction"),
+            &mut faction,
+            &faction_options,
+        ) {
+            enemy.faction = faction;
+            enemy.preset = None;
+            if !model::faction_supports_shield(cat, &enemy.faction) {
+                enemy.shield = 0.0;
+            }
+            if !model::faction_supports_armor(cat, &enemy.faction) {
+                enemy.armor = 0.0;
+                enemy.armor_cap = 0.0;
+            }
+            changed = true;
+        }
+        ui.label(RichText::new(format!("Nivel {}", enemy.level.round() as i32)).color(GOLD));
+    });
+    let faction_shield = model::faction_supports_shield(cat, &enemy.faction);
+    let faction_armor = model::faction_supports_armor(cat, &enemy.faction);
+
+    egui::Grid::new(format!("{id_prefix}_enemy_fields_grid"))
+        .num_columns(4)
+        .spacing(egui::vec2(10.0, 6.0))
+        .show(ui, |ui| {
+            ui.label("Salud base");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut enemy.health)
+                        .range(1.0..=1e9)
+                        .speed(5.0),
+                )
+                .changed()
+            {
+                enemy.preset = None;
+                changed = true;
+            }
+            ui.label("Escudo base");
+            if ui
+                .add_enabled(
+                    faction_shield,
+                    egui::DragValue::new(&mut enemy.shield)
+                        .range(0.0..=1e9)
+                        .speed(5.0),
+                )
+                .changed()
+            {
+                enemy.preset = None;
+                changed = true;
+            }
+            ui.end_row();
+
+            ui.label("Armadura base");
+            if ui
+                .add_enabled(
+                    faction_armor,
+                    egui::DragValue::new(&mut enemy.armor)
+                        .range(0.0..=1e6)
+                        .speed(5.0),
+                )
+                .changed()
+            {
+                enemy.preset = None;
+                changed = true;
+            }
+            ui.label("Tope armadura");
+            if ui
+                .add_enabled(
+                    faction_armor,
+                    egui::DragValue::new(&mut enemy.armor_cap)
+                        .range(0.0..=100000.0)
+                        .speed(5.0),
+                )
+                .changed()
+            {
+                enemy.preset = None;
+                changed = true;
+            }
+            ui.end_row();
+
+            ui.label("Nivel base");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut enemy.base_level)
+                        .range(1.0..=9999.0)
+                        .speed(1.0),
+                )
+                .changed()
+            {
+                enemy.preset = None;
+                changed = true;
+            }
+            ui.label("Nivel");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut enemy.level)
+                        .range(1.0..=9999.0)
+                        .speed(1.0),
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            ui.end_row();
+        });
+    ui.horizontal_wrapped(|ui| {
+        changed |= ui.checkbox(&mut enemy.eximus, "Eximus").changed();
+        changed |= ui
+            .checkbox(&mut enemy.steel_path, "Steel Path (+100 niveles)")
+            .changed();
+        changed |= ui
+            .checkbox(&mut enemy.shield_gate, "Shield gate / recarga enemiga")
+            .changed();
+    });
     changed
 }
 

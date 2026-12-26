@@ -57,7 +57,7 @@ pub fn eximus_factor(x: f64) -> f64 {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EnemyConfig {
     pub preset: Option<usize>,
     pub name: String,

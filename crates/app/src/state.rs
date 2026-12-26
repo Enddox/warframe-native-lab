@@ -136,6 +136,43 @@ fn default_enemy() -> FormEnemyConfig {
     }
 }
 
+/// Builds an enemy config from an `enemies.json` preset entry, keeping the scenario flags.
+pub fn enemy_from_preset(
+    preset: &Value,
+    idx: usize,
+    level: f64,
+    eximus: bool,
+    steel_path: bool,
+    shield_gate: bool,
+) -> FormEnemyConfig {
+    let num = |k: &str| preset.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let txt = |k: &str| {
+        preset
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    FormEnemyConfig {
+        preset: Some(idx),
+        name: txt("name"),
+        faction: txt("faction"),
+        health: num("health"),
+        shield: num("shield"),
+        armor: num("armor"),
+        armor_cap: num("armorCap"),
+        base_level: {
+            let v = num("baseLevel");
+            if v != 0.0 { v } else { 1.0 }
+        },
+        weak_mult: 3.0,
+        level,
+        eximus,
+        steel_path,
+        shield_gate,
+    }
+}
+
 impl BuildForm {
     /// Keeps weapon/attack/Exilus/faction values valid against the exact catalog.
     pub fn ensure_weapon(&mut self, cat: &WebCatalog) {
@@ -929,14 +966,30 @@ pub struct RankingForm {
     pub weapon_slot: Slot,
     pub weapon_name: String,
     pub attack_index: usize,
-    pub enemy_preset: String,
-    pub level: f64,
-    pub eximus: bool,
-    pub steel_path: bool,
-    pub shield_gate: bool,
+    pub enemy: FormEnemyConfig,
     pub weak: f64,
     pub cond: bool,
     pub reload: bool,
+}
+
+fn default_ranking_enemy() -> FormEnemyConfig {
+    // `name` stays empty until `ensure_weapon(cat)` resolves the default "Lancer" preset
+    // (keeps the catalogue-independent `Default` impl and lets old saved forms upgrade).
+    FormEnemyConfig {
+        preset: None,
+        name: String::new(),
+        faction: "Grineer".to_owned(),
+        health: 100.0,
+        shield: 0.0,
+        armor: 100.0,
+        armor_cap: 0.0,
+        base_level: 1.0,
+        weak_mult: 3.0,
+        level: 60.0,
+        eximus: false,
+        steel_path: false,
+        shield_gate: false,
+    }
 }
 
 impl Default for RankingForm {
@@ -946,11 +999,7 @@ impl Default for RankingForm {
             weapon_slot: Slot::Primary,
             weapon_name: "Strun Wraith".to_owned(),
             attack_index: 0,
-            enemy_preset: "Lancer".to_owned(),
-            level: 60.0,
-            eximus: false,
-            steel_path: false,
-            shield_gate: false,
+            enemy: default_ranking_enemy(),
             weak: 0.0,
             cond: true,
             reload: true,
@@ -973,10 +1022,43 @@ impl RankingForm {
             }
         }
         let presets = enemy_presets(cat);
-        if !presets.iter().any(|(n, _)| n == &self.enemy_preset) {
-            if let Some((n, _)) = presets.first() {
-                self.enemy_preset = n.clone();
+        if self.enemy.name.is_empty() {
+            let idx = presets.iter().position(|(n, _)| n == "Lancer").unwrap_or(0);
+            if let Some((_, data)) = presets.get(idx) {
+                self.enemy = enemy_from_preset(
+                    data,
+                    idx,
+                    self.enemy.level,
+                    self.enemy.eximus,
+                    self.enemy.steel_path,
+                    self.enemy.shield_gate,
+                );
+            } else {
+                self.enemy.name = "Custom enemy".to_owned();
             }
+        }
+        if let Some(i) = self.enemy.preset {
+            if i >= presets.len() {
+                self.enemy.preset = None;
+            }
+        }
+        if !model::faction_supports_shield(cat, &self.enemy.faction) {
+            self.enemy.shield = 0.0;
+        }
+        if !model::faction_supports_armor(cat, &self.enemy.faction) {
+            self.enemy.armor = 0.0;
+            self.enemy.armor_cap = 0.0;
+        }
+    }
+
+    pub fn web_enemy_config(&self) -> WebEnemyConfig {
+        WebEnemyConfig {
+            faction: self.enemy.faction.clone(),
+            health: self.enemy.health,
+            shield: self.enemy.shield,
+            armor: self.enemy.armor,
+            cap: self.enemy.armor_cap,
+            base: self.enemy.base_level,
         }
     }
 
@@ -987,30 +1069,7 @@ impl RankingForm {
         let idx = self
             .attack_index
             .min(weapon.entries.len().saturating_sub(1));
-        let presets = enemy_presets(cat);
-        let preset = presets
-            .iter()
-            .find(|(n, _)| n == &self.enemy_preset)
-            .or_else(|| presets.first())
-            .map(|(_, v)| v.clone())
-            .ok_or_else(|| "No hay enemigos predefinidos en los datos.".to_owned())?;
-        let num = |k: &str, d: f64| preset.get(k).and_then(Value::as_f64).unwrap_or(d);
-        let text = |k: &str| {
-            preset
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned()
-        };
-        let raw = WebEnemyConfig {
-            faction: text("faction"),
-            health: num("health", 100.0),
-            shield: num("shield", 0.0),
-            armor: num("armor", 0.0),
-            cap: num("armorCap", 0.0),
-            base: num("baseLevel", 1.0),
-        };
-        let cfg = model::normalize_enemy_config(cat, &raw);
+        let cfg = model::normalize_enemy_config(cat, &self.web_enemy_config());
         let mut state = BuildState::default();
         state.w = Some(weapon.clone());
         state.idx = idx;
@@ -1018,10 +1077,10 @@ impl RankingForm {
         state.reload = self.reload;
         state.cond = self.cond;
         state.weak = self.weak;
-        state.level = self.level;
-        state.eximus = self.eximus;
-        state.sp = self.steel_path;
-        state.shield_mech = self.shield_gate;
+        state.level = self.enemy.level;
+        state.eximus = self.enemy.eximus;
+        state.sp = self.enemy.steel_path;
+        state.shield_mech = self.enemy.shield_gate;
         state.custom = cfg;
         Ok((weapon, state))
     }
@@ -1179,12 +1238,18 @@ mod tests {
         assert_eq!(rf.t, 60.0);
 
         let old_ranking = r#"{"weapon_slot":"Secondary","weapon_name":"Lex Prime","level":100}"#;
-        let rk: RankingForm = serde_json::from_str(old_ranking).unwrap();
+        let mut rk: RankingForm = serde_json::from_str(old_ranking).unwrap();
         assert_eq!(rk.weapon_name, "Lex Prime");
-        assert_eq!(rk.level, 100.0);
-        assert_eq!(rk.enemy_preset, "Lancer");
-        assert!(rk.cond && rk.reload);
         assert_eq!(rk.mode, RankingMode::WithBuild);
+        assert!(rk.cond && rk.reload);
+        // Old persisted forms did not store the enemy config: the default "Lancer" preset is
+        // resolved on the next `ensure_weapon` without failing.
+        assert_eq!(rk.enemy.level, 60.0);
+        let cat = catalog().expect("catalog");
+        rk.ensure_weapon(cat);
+        assert_eq!(rk.enemy.name, "Lancer");
+        assert_eq!(rk.enemy.faction, "Grineer");
+        assert!(rk.enemy.preset.is_some());
     }
 
     #[test]
@@ -1195,6 +1260,8 @@ mod tests {
         f.mode = RankingMode::RivenOnly;
         assert_eq!(f.mode.label(), "Solo Riven (sin otros mods)");
         f.ensure_weapon(cat);
+        assert_eq!(f.enemy.name, "Lancer");
+        assert!(f.enemy.preset.is_some());
         let (w, st) = f.to_ranking_state(cat).unwrap();
         assert_eq!(w.name, "Strun Wraith");
         assert_eq!(w.slot, "Primary");
@@ -1208,32 +1275,48 @@ mod tests {
         assert!(!st.rv.on);
         assert!(st.arc.is_empty());
 
-        f.enemy_preset = "Heavy Gunner".into();
-        f.level = 120.0;
-        f.eximus = true;
-        f.steel_path = true;
-        f.shield_gate = true;
+        // Custom enemy: any base stat can be edited like on the Build page.
+        f.enemy.preset = None;
+        f.enemy.name = "Custom enemy".into();
+        f.enemy.faction = "Corpus".into();
+        f.enemy.health = 300.0;
+        f.enemy.shield = 150.0;
+        f.enemy.armor = 500.0;
+        f.enemy.armor_cap = 2000.0;
+        f.enemy.base_level = 10.0;
+        f.enemy.level = 120.0;
+        f.enemy.eximus = true;
+        f.enemy.steel_path = true;
+        f.enemy.shield_gate = true;
         f.weak = 50.0;
         f.cond = false;
         f.reload = false;
         let (_, st) = f.to_ranking_state(cat).unwrap();
+        assert_eq!(st.custom.faction, "Corpus");
         assert_eq!(st.custom.health, 300.0);
+        assert_eq!(st.custom.shield, 150.0);
         assert_eq!(st.custom.armor, 500.0);
+        assert_eq!(st.custom.cap, 2000.0);
+        assert_eq!(st.custom.base, 10.0);
         assert_eq!(st.level, 120.0);
         assert!(st.eximus && st.sp && st.shield_mech);
         assert_eq!(st.weak, 50.0);
         assert!(!st.cond && !st.reload);
 
-        // Invalid weapon/preset/attack are repaired by ensure_weapon.
+        // Invalid weapon/attack are repaired by ensure_weapon; factions without armor drop it.
         f.weapon_slot = Slot::Melee;
         f.weapon_name = "No existe".into();
         f.attack_index = 99;
-        f.enemy_preset = "No existe".into();
+        f.enemy.faction = "Sentient".into();
         f.ensure_weapon(cat);
         let (w, st) = f.to_ranking_state(cat).unwrap();
         assert_eq!(w.slot, "Melee");
-        assert_eq!(f.enemy_preset, "Lancer");
+        assert_eq!(f.enemy.name, "Custom enemy");
+        assert_eq!(st.idx, 0);
         assert!(st.idx < w.entries.len());
+        if !model::faction_supports_armor(cat, "Sentient") {
+            assert_eq!(st.custom.armor, 0.0);
+        }
         assert!(!f.preview_enemy(cat).is_null());
     }
 

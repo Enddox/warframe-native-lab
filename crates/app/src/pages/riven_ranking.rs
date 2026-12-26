@@ -8,11 +8,11 @@ use warframe_core::riven_ranking::{
 use warframe_core::web_engine::WebCatalog;
 
 use crate::app::WarframeApp;
-use crate::state::{RankingForm, enemy_presets, faction_stat_note};
+use crate::state::{RankingForm, faction_stat_note};
 use crate::theme::{ACCENT, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    badge, card, combo, combo_index, fmt_num, primary_button, secondary_button, stat_line,
-    stat_tile, weak_selector,
+    badge, card, combo, combo_index, enemy_picker, fmt_num, primary_button, secondary_button,
+    stat_line, stat_tile, weak_selector,
 };
 
 fn numv(v: &Value, key: &str) -> f64 {
@@ -171,31 +171,23 @@ fn mode_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
     ui.label(RichText::new(note).size(10.5).color(MUTED));
 }
 
+fn enemy_display_name(form: &RankingForm) -> String {
+    if form.enemy.name.is_empty() {
+        "Personalizado".to_owned()
+    } else if form.enemy.preset.is_some() || form.enemy.name == "Custom enemy" {
+        if form.enemy.preset.is_some() {
+            form.enemy.name.clone()
+        } else {
+            "Personalizado".to_owned()
+        }
+    } else {
+        format!("{} (personalizado)", form.enemy.name)
+    }
+}
+
 fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
     ui.label(RichText::new("Objetivo y escenario").strong().color(CYAN));
-    let presets = enemy_presets(cat);
-    let preset_names: Vec<String> = presets.iter().map(|(n, _)| n.clone()).collect();
-    ui.horizontal(|ui| {
-        ui.label("Enemigo");
-        combo(
-            ui,
-            "rank_enemy_preset",
-            &mut form.enemy_preset,
-            &preset_names,
-        );
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Nivel");
-        ui.add(
-            egui::DragValue::new(&mut form.level)
-                .range(1.0..=9999.0)
-                .speed(1.0),
-        );
-        ui.separator();
-        ui.checkbox(&mut form.eximus, "Eximus");
-        ui.checkbox(&mut form.steel_path, "Steel Path");
-        ui.checkbox(&mut form.shield_gate, "Shield gate / recarga enemiga");
-    });
+    enemy_picker(ui, "rank", cat, &mut form.enemy);
     ui.horizontal_wrapped(|ui| {
         weak_selector(ui, "rank_weak_sel", &mut form.weak);
         ui.separator();
@@ -210,7 +202,7 @@ fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
             ui.label(
                 RichText::new(format!(
                     "{} · {} · nivel {}",
-                    form.enemy_preset,
+                    enemy_display_name(form),
                     if faction.is_empty() {
                         "facción"
                     } else {
@@ -233,12 +225,7 @@ fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
                 GOLD,
             );
         });
-        let preset_faction = presets
-            .iter()
-            .find(|(n, _)| n == &form.enemy_preset)
-            .map(|(_, v)| txtv(v, "faction").to_owned());
-        if let Some(fac) = preset_faction.as_deref()
-            && let Some(note) = faction_stat_note(cat, fac)
+        if let Some(note) = faction_stat_note(cat, &form.enemy.faction)
             && !note.is_empty()
         {
             ui.label(RichText::new(note).size(10.5).color(MUTED));
@@ -719,7 +706,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
             ui.add_space(8.0);
 
             if let Some(report) = &report {
-                report_view(ui, report, &form.enemy_preset);
+                report_view(ui, report, &enemy_display_name(&form));
             } else if !loading && error.is_none() {
                 card(ui, |ui| {
                     ui.label(

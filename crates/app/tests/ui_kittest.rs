@@ -479,7 +479,16 @@ fn ranking_page_controls_and_initial_state() {
     assert!(!has_label(&h, "Riven recomendado"));
     assert!(!h.state().ranking.loading);
     assert_eq!(h.state().ranking.form.weapon_name, "Strun Wraith");
-    assert_eq!(h.state().ranking.form.enemy_preset, "Lancer");
+    assert_eq!(h.state().ranking.form.enemy.name, "Lancer");
+    assert!(h.state().ranking.form.enemy.preset.is_some());
+    // The enemy panel allows full customisation like the Build page.
+    assert_label(&h, "Facción");
+    assert_label(&h, "Salud base");
+    assert_label(&h, "Escudo base");
+    assert_label(&h, "Armadura base");
+    assert_label(&h, "Tope armadura");
+    assert_label(&h, "Nivel base");
+    assert_label(&h, "Steel Path (+100 niveles)");
 
     // The form can switch weapon/slot and the page still renders its controls.
     h.state_mut().ranking.form.weapon_slot = Slot::Melee;
@@ -490,6 +499,37 @@ fn ranking_page_controls_and_initial_state() {
     assert_label(&h, "Ranking de stats Riven");
     assert_eq!(h.state().ranking.form.weapon_name, "Skana Prime");
     assert_eq!(h.state().ranking.form.weak, 50.0);
+}
+
+#[test]
+fn ranking_weapon_combo_filters_by_typing() {
+    let mut h = page_harness(Page::RivenRanking);
+    assert_eq!(h.state().ranking.form.weapon_name, "Strun Wraith");
+
+    // Open the weapon dropdown (its selected text is exposed as the ComboBox value).
+    h.get_by_value("Strun Wraith").click();
+    h.run();
+    let search = h.get_by_role(Role::TextInput);
+    assert!(search.is_focused(), "the search field should be focused");
+    search.type_text("soma prime");
+    h.run();
+    // Filtered list shows the match; clicking it selects the weapon and closes the popup.
+    h.get_by_label("Soma Prime").click();
+    h.run();
+    assert_eq!(h.state().ranking.form.weapon_name, "Soma Prime");
+    assert_eq!(
+        h.get_by_value("Soma Prime").value().as_deref(),
+        Some("Soma Prime")
+    );
+
+    // Enter selects the first match, and matching is case-insensitive.
+    h.get_by_value("Soma Prime").click();
+    h.run();
+    h.get_by_role(Role::TextInput).type_text("ARGON");
+    h.run();
+    h.key_press(eframe::egui::Key::Enter);
+    h.run();
+    assert_eq!(h.state().ranking.form.weapon_name, "Argonak");
 }
 
 #[test]
