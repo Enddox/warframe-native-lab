@@ -32,7 +32,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 badge(ui, "Rust nativo", GREEN);
                 badge(ui, "Rayon", GOLD);
                 badge(ui, "Datos 21-dic-2026", MUTED);
-                badge(ui, "v1.0.0 · paridad con la webapp", GREEN);
+                badge(ui, "v1.1.0 · Rivens completos", GREEN);
             });
             ui.add_space(14.0);
 
@@ -129,13 +129,14 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Estado de paridad").size(17.0).strong().color(GOLD));
                 ui.label(
                     RichText::new(
-                        "Versión 1.0: el motor exacto (sim.ts, fight.ts, combat.ts, precision.ts, \
-                         marginal.ts, model.ts, compare.ts y buffReport.ts) coincide con los fixtures \
-                         de la webapp y la UI cubre sus features: catálogo y detalle de armas, Build \
-                         con Auto arcanos/Progenitor, Exilus, arcanos condicionales, marginales \
-                         % DPS ± IC 95 % por slot, simulación de pelea con stacks y gráfica, \
-                         Biblioteca y Comparador de Rivens con IC 95 %. Checklist completo en \
-                         docs/PARITY.md; los límites reales de modelado están en Info.",
+                        "Versión 1.1: la 1.0 alcanzó paridad exacta con la webapp (motor portado de \
+                         sim.ts, fight.ts, combat.ts, precision.ts, marginal.ts, model.ts, compare.ts \
+                         y buffReport.ts verificado contra los fixtures, catálogo de Armas, Build con \
+                         Auto arcanos/Progenitor, Exilus, arcanos condicionales, marginales \
+                         % DPS ± IC 95 % por slot, simulación de pelea con stacks y gráfica, Biblioteca \
+                         y Comparador de Rivens con IC 95 %). La 1.1 amplía el formulario de Rivens a \
+                         las 36 estadísticas admitidas (normales y empalmadas) con rangos por clase de \
+                         arma y validación. Checklist y límites en docs/PARITY.md e Info.",
                     )
                     .size(12.5)
                     .color(TEXT),

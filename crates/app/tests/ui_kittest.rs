@@ -498,6 +498,7 @@ fn info_and_changelog_render_sections() {
     click_tab(&mut h, "Cambios");
     assert_eq!(h.state().page, Page::Changelog);
     assert_label(&h, "Cambios de la app nativa");
+    assert_label(&h, "Versión 1.1 — Rivens completos");
     assert_label(&h, "Versión 1.0 — paridad con la webapp");
     assert_label(&h, "Primera app nativa Rust");
     assert_label(&h, "Camino a 1.0 · Fase 4");

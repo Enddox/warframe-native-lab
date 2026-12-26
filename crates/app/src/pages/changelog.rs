@@ -13,6 +13,17 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.1.0",
+        date: "26 dic 2026",
+        title: "Versión 1.1 — Rivens completos",
+        body: &[
+            "Formulario de Rivens ampliado a las 36 estadísticas admitidas (normales y empalmadas/spliced, con elemento básico/combinado y facción) en Build y Comparador de Rivens, con rangos mínimos/máximos por clase de arma (Rifle, Shotgun, Pistola, Archgun, Melee) según la wiki del 19-dic-2026 normalizados a 1.20×.",
+            "Validación en tiempo real: pista de rango por campo, aviso rojo fuera de rango, bloqueo de cálculo/comparación con valores inválidos y limpieza automática al cambiar de clase; los atributos que el motor no modela se muestran en gris (se validan y guardan).",
+            "Motor: status_damage → sdmg, weak_point_damage → wpd, weak_point_crit → wpcc; daño de facción empalmado contra Orokin/Scaldra/Techrot; 51 tests de core + 1 doctest + 14 de app + 7 de UI egui_kittest.",
+            "Binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.0.0",
         date: "25 dic 2026",
         title: "Versión 1.0 — paridad con la webapp",
@@ -57,9 +68,7 @@ pub fn show(_app: &mut WarframeApp, ui: &mut egui::Ui) {
                     .size(24.0)
                     .color(TEXT),
             );
-            ui.label(
-                RichText::new("Historial de versiones y estado del camino a 1.0").color(MUTED),
-            );
+            ui.label(RichText::new("Historial de versiones de Warframe Native Lab").color(MUTED));
             ui.add_space(10.0);
             for e in ENTRIES {
                 card(ui, |ui| {

@@ -1,6 +1,6 @@
 # Camino a 1.0 — paridad con la webapp
 
-La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado).
+La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado). La versión **`1.1.0` (26-dic-2026)** añade el formulario de Rivens completo (36 estadísticas con rangos por clase y validación).
 
 ## Criterios de aceptación para 1.0
 
@@ -79,11 +79,11 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 
 ## Estado
 
-- **Versión `1.0.0`** en Cargo y en la app. Checklist de aceptación completo.
-- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con release público `v1.0.0` (Windows x64 + código fuente, licencia MIT).
+- **Versión `1.1.0`** en Cargo y en la app (release actual). Checklist de 1.0 completo y ampliación de Rivens publicada.
+- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con releases públicos `v1.0.0` y `v1.1.0` (Windows x64 + código fuente, licencia MIT).
 
 ## Ampliación posterior a 1.0 (en `main`, pendiente de decidir versión/release)
 
 - [x] **Formulario de Rivens completo**: las 36 estadísticas admitidas (32 normales y las empalmadas/spliced, con elemento básico/combinado y facción) en Build y Comparador de Rivens; rangos mínimos/máximos por clase de arma según la wiki (revisión 19-dic-2026; todos 1.20×); pista de rango por campo, aviso rojo fuera de rango/bloqueo del cálculo y limpieza al cambiar de clase. Los campos no modelados se muestran en gris (se validan y guardan, pero no alteran el DPS).
 - [x] `riven_stats.rs` con metadatos, rangos y validación; `riven_mod` mapea además `status_damage`→`sdmg`, `weak_point_damage`→`wpd` y `weak_point_crit`→`wpcc`; `riven_has_stats`/`riven_key` cubren las 36 claves; `enemies.json` añade `bonus` a Scaldra/Techrot para el daño de facción empalmado.
-- [ ] Decidir si se publica como versión `1.1.0` (bump de versión, changelog y release de GitHub).
+- [x] **Publicada como versión `1.1.0`** (26-dic-2026): bump de versión, changelog, README/PARITY actualizados, binario Windows x64 + código fuente y release en GitHub.
