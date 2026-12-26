@@ -323,6 +323,29 @@ fn riven_compare_validation_and_start() {
     assert_label(&h, "Prob. crítico %");
     assert_label(&h, "Daño crítico %");
     assert_label(&h, "Facción %");
+    for label in [
+        "Prob. estado %",
+        "Multishot %",
+        "Duración estado %",
+        "Elemento %",
+        "Impacto %",
+        "Perforación %",
+        "Corte %",
+        "Recarga %",
+        "Cargador %",
+        "Munición máxima %",
+        "Velocidad proyectil %",
+        "Punch Through (m)",
+        "Zoom %",
+        "Retroceso %",
+        "Daño de estado %",
+        "Daño puntos débiles %",
+        "Prob. crít. puntos débiles %",
+        "Ammo Efficiency %",
+        "Recarga guardado %",
+    ] {
+        assert_label(&h, label);
+    }
     assert_label(&h, "Aún no hay comparación");
     // Header tab + submit button (submit is the last one).
     assert!(
@@ -354,6 +377,31 @@ fn riven_compare_validation_and_start() {
         "Cada Riven necesita al menos una estadística distinta de cero.",
     );
 
+    // Out-of-range Riven -> range validation error, no worker started.
+    h.state_mut().riven.form.a = RivenStats {
+        dmg: 200.0,
+        cc: 100.0,
+        ..Default::default()
+    };
+    h.state_mut().riven.form.b = RivenStats {
+        ms: 120.0,
+        cd: 80.0,
+        dmg: 999.0,
+        ..Default::default()
+    };
+    h.state_mut().riven.error = None;
+    h.run();
+    click_button_nth(&mut h, "Comparar Rivens", submit_index);
+    assert!(!h.state().riven.loading);
+    let err = h.state().riven.error.clone().unwrap_or_default();
+    assert!(err.contains("Riven B") && err.contains("Daño") && err.contains("fuera de rango"));
+    assert!(
+        h.query_all_by_label_contains("Riven B: Daño")
+            .next()
+            .is_some(),
+        "the out-of-range Riven error should be displayed: {err}"
+    );
+
     // Valid Rivens -> clicking starts the comparison (loading state) without panicking.
     h.state_mut().riven.form.a = RivenStats {
         dmg: 200.0,
@@ -361,7 +409,7 @@ fn riven_compare_validation_and_start() {
         ..Default::default()
     };
     h.state_mut().riven.form.b = RivenStats {
-        ms: 80.0,
+        ms: 120.0,
         cd: 80.0,
         ..Default::default()
     };

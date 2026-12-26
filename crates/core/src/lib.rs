@@ -12,6 +12,7 @@ pub mod data;
 pub mod enemy;
 pub mod optimize;
 pub mod riven;
+pub mod riven_stats;
 pub mod types;
 pub mod web_engine;
 

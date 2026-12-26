@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serde_json::Value;
 use warframe_core::Slot;
+use warframe_core::riven_stats::{RivenClass, validate_riven_stats};
 use warframe_core::web_engine::compare::riven_has_stats;
 use warframe_core::web_engine::marginal::MarginalEstimate;
 use warframe_core::web_engine::model::{
@@ -582,11 +583,21 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 app.build.result = None;
             }
             if form.use_riven {
+                let class = RivenClass::from_weapon(&w);
                 let changed = ui
-                    .push_id("build_riven_form", |ui| riven_form(ui, &mut form.riven))
+                    .push_id("build_riven_form", |ui| {
+                        riven_form(ui, &mut form.riven, class)
+                    })
                     .inner;
                 if changed {
                     app.build.result = None;
+                }
+                for issue in validate_riven_stats(class, &form.riven) {
+                    ui.label(
+                        RichText::new(format!("Riven: {}", issue.message))
+                            .size(10.5)
+                            .color(ACCENT),
+                    );
                 }
             }
             ui.separator();

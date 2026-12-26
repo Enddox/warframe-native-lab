@@ -26,10 +26,11 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
   - Selector de arma, modo de ataque, enemigo completo (facción, salud, escudo, armadura, tope de armadura, nivel base, nivel, Eximus, Steel Path, weak point hits, shield gate/recarga) y escenario (duración 30 s/1/2/5 min, tiempo de recarga, mods condicionales, puntos débiles 0/25/50/100 %).
   - Ranura de Exilus (con descripción) y ranura de arcano con selector, controles condicionales completos (sobreescudos, buff de rodadura, deslizamiento, sobre-guardia, combo, buffs de Warframe, armadura, energía, distancia de kill, lanzamiento de habilidad, acumulaciones, escudos/sobreescudos), descripción exacta, enlace wiki y **Auto arcanos**.
   - Bono **Progenitor** para armas Kuva/Coda/Tenet con opción **Auto Progenitor**; **Incarnon Genesis** EVO2–EVO4 para Strun, Mk1-Strun, Strun Wraith y Strun Prime.
-  - Hasta 8 mods forzados, Riven personalizado y lista de mods no poseídos («No lo tengo» / «Lo tengo»).
+  - Hasta 8 mods forzados, **Riven personalizado completo** (las 36 estadísticas admitidas: 32 normales y las empalmadas/spliced, con elemento y facción incluidos) y lista de mods no poseídos («No lo tengo» / «Lo tengo»).
+  - Formulario de Riven con **rangos mínimos/máximos por clase de arma** (Rifle, Shotgun, Pistola, Archgun, Melee; todos los Rivens normalizados a 1.20× según la wiki del 19-dic-2026), pistas de rango por campo, marca en rojo y bloqueo del cálculo si hay valores fuera de rango o stats no disponibles para esa clase; los campos en gris se validan y guardan pero el motor de daño de un objetivo no los aplica al DPS.
   - Búsqueda normal (haz analítico + cribado determinista + carrera Monte Carlo adaptativa) o **búsqueda exhaustiva** con presupuesto Fast/Deep/Maximum/Complete, progreso y cancelación.
   - Resultados: DPS analítico/directo/DoT, TTK determinista y Monte Carlo, 8 mods elegidos con **marginal `% DPS ± IC 95 %` por slot** (estudio emparejado con `fightSim` y semillas comunes), ranuras Exilus/Arcano, orden de elementos y elementos resultantes, sets activos, «Stock vs. construida», estados y procs con efecto dinámico, y **Simulación de pelea** con muertes y rango P10–P90, TTK simulado, primera muerte, daño efectivo, crítico, recargas, stacks dinámicos observados, reparto de daño, gráfica DPS/s y botón «Ejecutar de nuevo».
-- **Comparador de Rivens**: dos Rivens completos, objetivo y condiciones propios, arma/ataque, Incarnon EVO2–EVO4 y ranura de arcano con sus controles condicionales. Cada Riven se optimiza con sus mejores 7 mods y ambos se comparan con estudios emparejados de semillas comunes; la UI muestra veredicto con IC 95 % (gana A, gana B o empate), ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio de cada Riven, mods elegidos, elementos y nota metodológica.
+- **Comparador de Rivens**: dos Rivens completos con el mismo formulario de 36 estadísticas y validación por clase, objetivo y condiciones propios, arma/ataque, Incarnon EVO2–EVO4 y ranura de arcano con sus controles condicionales. Cada Riven se optimiza con sus mejores 7 mods y ambos se comparan con estudios emparejados de semillas comunes; la UI muestra veredicto con IC 95 % (gana A, gana B o empate), ventaja `% DPS ± pp`, DPS efectivo simulado, TTK, kills/min, marginal propio de cada Riven, mods elegidos, elementos y nota metodológica.
 - **Biblioteca**: 409 mods y 51 arcanos con búsqueda, filtros, estado de modelado y enlace wiki.
 - **Info / Modelo** y **Cambios**: explicación del motor, límites reales y historial.
 - **Persistencia**: formularios de Build y Rivens, página y filtros del catálogo se guardan con el almacenamiento de eframe.
@@ -86,7 +87,8 @@ warframe-autobuild-rs/
 │   │   │   └── mod.rs         # WebCatalog, calc_entry, evaluate_build
 │   │   ├── src/{build,analytic,combat,optimize,catalog,enemy,beam,riven}.rs
 │   │   │                      # motor antiguo 0.1.0: solo compatibilidad, tests y benchmark
-│   │   ├── tests/             # paridad analítica, snapshot fightSim, optimizador/marginales, arcanos
+│   │   ├── src/riven_stats.rs # 36 stats de Riven: metadatos, rangos por clase y validación
+│   │   ├── tests/             # paridad analítica, snapshot fightSim, optimizador/marginales, arcanos, rivens
 │   │   └── examples/          # web_engine_audit, bench
 │   └── app/                   # warframe-native: frontend egui/eframe
 │       ├── src/main.rs
@@ -119,8 +121,9 @@ El detalle completo está en [`docs/model.md`](docs/model.md). En resumen:
 - `crates/core/tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
 - `crates/core/tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye un snapshot estricto de Skana + Pressure Point forzado contra la web.
 - `crates/core/tests/web_engine_arcane_info.rs`: 6 pruebas que comparan los textos de arcanos con la lógica de la webapp.
+- `crates/core/tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, límites por clase, conversión de Facción ×1.36–1.74 → +36–74 %, signo de Retroceso, selectores de elemento/facción, mapeo `status_damage`/`weak_point_*` al motor y efecto en DPS; más 2 tests unitarios en `riven_stats.rs`.
 - `crates/core/tests/engine.rs`: 9 pruebas históricas del motor antiguo (datos, catálogo, analítico, optimizador, Riven, exhaustiva).
-- `crates/app`: 13 pruebas unitarias (mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas) y 7 pruebas de UI con `egui_kittest` (navegación, Armas, Build, Rivens, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 %).
+- `crates/app`: 14 pruebas unitarias (mapeo de formularios, helpers de Auto arcanos/progenitor y marginales, catálogo de armas, estadísticas y validación de Rivens) y 7 pruebas de UI con `egui_kittest` (navegación, Armas, Build, Rivens, Biblioteca, Info/Cambios y layout en 980×640, 1320×860 y zoom 150 %).
 - Verificación real de los flujos Auto en release: Skana + Auto arcanos elige `Melee Retaliation`; Kuva Nukor + Auto Progenitor elige `Cold`.
 - Auditoría real de la app en Windows (1320×860, 980×640 y zoom 150 %): catálogo, Build completa con marginales y simulación, Comparador de Rivens e Info.
 
@@ -133,6 +136,7 @@ Son los mismos que los de la webapp (ver [`docs/model.md`](docs/model.md) para e
 - Mods y arcanos `modeled:false` (utilidad/Exilus y cinco arcanos) se listan con su motivo pero no puntúan.
 - Escudo enemigo opcional (shield gate + regeneración) con constantes aproximadas documentadas; tope de armadura global 2700 más tope opcional por unidad.
 - Objetivo único «Fastest kill».
+- Rivens: rangos absolutos por clase de arma; no se valida la forma exacta de tirada (+3-1/+2-1/+3-0/+2-0) ni el límite de un solo atributo empalmado. Los atributos no modelados (utilidad, combo/Heavy Attack/Slam, etc.) se guardan y validan, pero no afectan al DPS; `status_damage`, `weak_point_damage` y `weak_point_crit` sí están conectados al motor exacto.
 - Los datos son un snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualizan desde la red.
 
 La app es una herramienta de estimación basada en la wiki, no un simulador frame-perfect del juego.

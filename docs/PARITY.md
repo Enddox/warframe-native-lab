@@ -39,7 +39,8 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
   - Caso 3 Soma Prime: DPS 1525,218051 · directo 1123,972735 · DoT 401,245316 · tasa 24 · crítico 5,2 · TTK 13,864756.
   - Caso 4 Lex Prime: DPS 1783,912870 · directo 1319,823113 · DoT 464,089757 · tasa 2,08 · crítico 2,21 · TTK 12,794810.
   - Caso 5 Skana Prime: DPS 908,826048 · directo 198,835601 · DoT 709,990447 · tasa 1,3 · crítico 3,25368 · TTK 23,503456.
-- `cargo test --workspace`: 42 tests de core (9 + 6 + 1 + 25 + 1) + 1 doctest, 13 tests unitarios de app (mapeo/helpers, catálogo de armas) y 7 tests de UI `egui_kittest`; todos pasan.
+- `cargo test --workspace`: 51 tests de core (2 unitarios de `riven_stats` + 9 de `engine` + 7 de `riven_stats` + 6 de `web_engine_arcane_info` + 1 de paridad analítica + 25 de optimizador/marginales + 1 snapshot `fightSim`), 1 doctest, 14 tests unitarios de app y 7 tests de UI `egui_kittest`; todos pasan.
+- Verificación de la ampliación de Rivens: las 36 stats están en el formulario de Build y del comparador con rangos por clase, validación de límites (probada para los extremos de cada intervalo en las 5 clases), mapeo `status_damage`/`weak_point_damage`/`weak_point_crit` → `sdmg`/`wpd`/`wpcc` con efecto comprobado en el DPS exacto, y error de rango visible en `egui_kittest`.
 - Verificación puntual en release de los flujos Auto: Skana + Auto arcanos elige `Melee Retaliation` (23,7 s para 13 candidatos, TTK 4,29 s); Kuva Nukor + Auto Progenitor elige `Cold` (15,5 s, TTK 0,37 s).
 
 ## Auditoría de features frente a la webapp
@@ -80,3 +81,9 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 
 - **Versión `1.0.0`** en Cargo y en la app. Checklist de aceptación completo.
 - Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con release público `v1.0.0` (Windows x64 + código fuente, licencia MIT).
+
+## Ampliación posterior a 1.0 (en `main`, pendiente de decidir versión/release)
+
+- [x] **Formulario de Rivens completo**: las 36 estadísticas admitidas (32 normales y las empalmadas/spliced, con elemento básico/combinado y facción) en Build y Comparador de Rivens; rangos mínimos/máximos por clase de arma según la wiki (revisión 19-dic-2026; todos 1.20×); pista de rango por campo, aviso rojo fuera de rango/bloqueo del cálculo y limpieza al cambiar de clase. Los campos no modelados se muestran en gris (se validan y guardan, pero no alteran el DPS).
+- [x] `riven_stats.rs` con metadatos, rangos y validación; `riven_mod` mapea además `status_damage`→`sdmg`, `weak_point_damage`→`wpd` y `weak_point_crit`→`wpcc`; `riven_has_stats`/`riven_key` cubren las 36 claves; `enemies.json` añade `bonus` a Scaldra/Techrot para el daño de facción empalmado.
+- [ ] Decidir si se publica como versión `1.1.0` (bump de versión, changelog y release de GitHub).

@@ -462,6 +462,7 @@ impl WarframeApp {
         self.riven.result = None;
         let Some(cat) = self.web else {
             self.riven.error = Some("El catálogo del motor exacto no está disponible.".to_owned());
+            ctx.request_repaint();
             return;
         };
         let form = self.riven.form.clone();
@@ -469,6 +470,7 @@ impl WarframeApp {
             Ok(v) => v,
             Err(e) => {
                 self.riven.error = Some(e);
+                ctx.request_repaint();
                 return;
             }
         };
@@ -476,6 +478,7 @@ impl WarframeApp {
         if !riven_has_stats(&a) || !riven_has_stats(&b) {
             self.riven.error =
                 Some("Cada Riven necesita al menos una estadística distinta de cero.".to_owned());
+            ctx.request_repaint();
             return;
         }
         let (tx, rx) = channel();

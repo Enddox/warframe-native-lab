@@ -1,6 +1,8 @@
 use eframe::egui::{self, RichText, Stroke};
 use serde_json::Value;
 use warframe_core::Slot;
+use warframe_core::riven::RivenStats;
+use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::WebCatalog;
 use warframe_core::web_engine::compare::{
     CompareResult, ComparedBuild, WinnerKind, riven_has_stats,
@@ -337,40 +339,26 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
         }
     });
     ui.add_space(8.0);
+    let class = cat
+        .weapon(form.weapon_slot.label(), &form.weapon_name)
+        .map(|w| RivenClass::from_weapon(&w))
+        .unwrap_or(RivenClass::Rifle);
     card(ui, |ui| {
         ui.label(RichText::new("Riven A").size(15.0).strong().color(GOLD));
         ui.add_space(4.0);
         dirty |= ui
-            .push_id("riven_a_form", |ui| riven_form(ui, &mut form.a))
+            .push_id("riven_a_form", |ui| riven_form(ui, &mut form.a, class))
             .inner;
-        let rv = riven_state_from_stats(&form.a);
-        ui.label(
-            RichText::new(if riven_has_stats(&rv) {
-                "Listo"
-            } else {
-                "Sin estadísticas (introduce al menos una distinta de cero)"
-            })
-            .size(11.0)
-            .color(if riven_has_stats(&rv) { GREEN } else { ACCENT }),
-        );
+        riven_card_status(ui, &form.a, class);
     });
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.label(RichText::new("Riven B").size(15.0).strong().color(CYAN));
         ui.add_space(4.0);
         dirty |= ui
-            .push_id("riven_b_form", |ui| riven_form(ui, &mut form.b))
+            .push_id("riven_b_form", |ui| riven_form(ui, &mut form.b, class))
             .inner;
-        let rv = riven_state_from_stats(&form.b);
-        ui.label(
-            RichText::new(if riven_has_stats(&rv) {
-                "Listo"
-            } else {
-                "Sin estadísticas (introduce al menos una distinta de cero)"
-            })
-            .size(11.0)
-            .color(if riven_has_stats(&rv) { GREEN } else { ACCENT }),
-        );
+        riven_card_status(ui, &form.b, class);
     });
     ui.add_space(8.0);
     if ui
@@ -403,41 +391,78 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
     }
 }
 
-fn signed_stat(raw: &str) -> String {
-    match raw.parse::<f64>() {
+fn signed_with_unit(raw: &str, unit: &str) -> String {
+    let signed = match raw.parse::<f64>() {
         Ok(v) if v > 0.0 => format!("+{raw}"),
         _ => raw.to_owned(),
+    };
+    match unit {
+        "" => signed,
+        u => format!("{signed}{u}"),
+    }
+}
+
+fn riven_card_status(ui: &mut egui::Ui, stats: &RivenStats, class: RivenClass) {
+    let rv = riven_state_from_stats(stats);
+    if !riven_has_stats(&rv) {
+        ui.label(
+            RichText::new("Sin estadísticas (introduce al menos una distinta de cero)")
+                .size(11.0)
+                .color(ACCENT),
+        );
+        return;
+    }
+    let issues = validate_riven_stats(class, stats);
+    if issues.is_empty() {
+        ui.label(RichText::new("Listo").size(11.0).color(GREEN));
+    } else {
+        ui.label(
+            RichText::new(format!(
+                "Riven con valores no válidos para la clase {} ({})",
+                class.label(),
+                issues.len()
+            ))
+            .size(11.0)
+            .color(ACCENT),
+        );
+        for issue in issues {
+            ui.label(
+                RichText::new(format!("• {}", issue.message))
+                    .size(10.5)
+                    .color(ACCENT),
+            );
+        }
     }
 }
 
 fn riven_summary_state(rv: &RivenState) -> String {
     let mut parts: Vec<String> = Vec::new();
-    for (key, label) in [
-        ("dmg", "daño"),
-        ("cc", "cc"),
-        ("cd", "cd"),
-        ("sc", "estado"),
-        ("ms", "multishot"),
-        ("fr", "cadencia"),
-        ("rl", "recarga"),
-        ("mag", "cargador"),
-        ("dur", "duración"),
-        ("impact", "impacto"),
-        ("puncture", "perforación"),
-        ("slash", "corte"),
-    ] {
-        let raw = rv.stat(key);
-        if !raw.is_empty() {
-            parts.push(format!("{}% {}", signed_stat(raw), label));
+    for def in RIVEN_STATS.iter() {
+        let raw = rv.stat(def.key);
+        if raw.is_empty() {
+            continue;
         }
-    }
-    let elv = rv.stat("elv");
-    if !rv.el.is_empty() && !elv.is_empty() {
-        parts.push(format!("{}% {}", signed_stat(elv), rv.el));
-    }
-    let facv = rv.stat("facv");
-    if !rv.fac.is_empty() && !facv.is_empty() {
-        parts.push(format!("{}% vs {}", signed_stat(facv), rv.fac));
+        match raw.parse::<f64>() {
+            Ok(v) if v != 0.0 && v.is_finite() => {}
+            _ => continue,
+        }
+        if def.key == "elv" {
+            if !rv.el.is_empty() {
+                parts.push(format!("{} {}", signed_with_unit(raw, "%"), rv.el));
+            }
+            continue;
+        }
+        if def.key == "facv" {
+            if !rv.fac.is_empty() {
+                parts.push(format!("{} vs {}", signed_with_unit(raw, "%"), rv.fac));
+            }
+            continue;
+        }
+        parts.push(format!(
+            "{} {}",
+            signed_with_unit(raw, def.unit),
+            def.label.to_lowercase()
+        ));
     }
     if parts.is_empty() {
         "Sin estadísticas".to_owned()

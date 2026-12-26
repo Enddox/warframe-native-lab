@@ -703,6 +703,18 @@ pub fn riven_mod(rv: &RivenState) -> Option<Value> {
             m.insert(key.into(), Value::from(v));
         }
     }
+    // Extended Riven stats mapped onto engine mod fields (Status Damage, Weak Point Damage and
+    // Weak Point Critical Chance are modeled by `sim::configure`).
+    for (key, target) in [
+        ("status_damage", "sdmg"),
+        ("weak_point_damage", "wpd"),
+        ("weak_point_crit", "wpcc"),
+    ] {
+        let v = rv_num(rv, key);
+        if v != 0.0 && !v.is_nan() {
+            m.insert(target.into(), Value::from(v));
+        }
+    }
     if !rv.el.is_empty() && rv_num(rv, "elv") != 0.0 {
         let v = rv_num(rv, "elv");
         m.insert("elem".into(), Value::from(v));
@@ -3029,10 +3041,8 @@ pub fn riven_key(state: &BuildState) -> String {
         return String::new();
     }
     let mut stats = Map::new();
-    for (key, _) in RV_FIELDS {
-        if let Some(v) = state.rv.stats.get(key) {
-            stats.insert(key.to_string(), Value::String(v.clone()));
-        }
+    for (key, v) in &state.rv.stats {
+        stats.insert(key.clone(), Value::String(v.clone()));
     }
     serde_json::to_string(&json!([
         state.rv.el.clone(),

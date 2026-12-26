@@ -13,8 +13,8 @@ use crate::web_engine::marginal::{
     SteadySummary, run_marginal_study_with, steady_summary,
 };
 use crate::web_engine::model::{
-    BuildResult, BuildState, RV_FIELDS, RivenState, WebWeapon, context, evaluate_build, finish,
-    optimize, rv_num,
+    BuildResult, BuildState, RivenState, WebWeapon, context, evaluate_build, finish, optimize,
+    rv_num,
 };
 use crate::web_engine::precision::horizon_for_rate;
 use serde_json::{Value, json};
@@ -53,12 +53,12 @@ pub fn empty_compare_riven() -> RivenState {
     RivenState::empty_compare()
 }
 
-/// Web `rivenHasStats(rv)`.
+/// Web `rivenHasStats(rv)`, extended to every Riven stat key supported by the desktop form.
 pub fn riven_has_stats(rv: &RivenState) -> bool {
-    RV_FIELDS.iter().any(|(key, _)| {
-        let raw = rv.stats.get(*key);
+    crate::riven_stats::RIVEN_STATS.iter().any(|def| {
+        let raw = rv.stats.get(def.key);
         match raw {
-            Some(s) if !s.is_empty() => rv_num(rv, key) != 0.0,
+            Some(s) if !s.is_empty() => rv_num(rv, def.key) != 0.0,
             _ => false,
         }
     })

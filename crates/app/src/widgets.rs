@@ -1,6 +1,11 @@
 use eframe::egui::{self, Color32, RichText, Stroke};
 use serde_json::Value;
 use warframe_core::riven::RivenStats;
+use warframe_core::riven_stats::{
+    RIVEN_ELEMENTS, RIVEN_FACTIONS, RIVEN_STATS, RivenClass, RivenGroup, RivenStatDef,
+    clean_selector, riven_field_ranges, riven_stat_available, riven_stat_def,
+    riven_stat_display_label, riven_stat_hint,
+};
 use warframe_core::web_engine::model::{self, ArcaneState};
 use warframe_core::web_engine::{WebCatalog, WebWeapon};
 
@@ -115,107 +120,251 @@ pub fn bar_row(ui: &mut egui::Ui, label: &str, value: f64, max: f64, color: Colo
     });
 }
 
-pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats) -> bool {
+fn small_combo(ui: &mut egui::Ui, id: &str, selected: &mut String, options: &[String]) -> bool {
     let mut changed = false;
-    let drag = |ui: &mut egui::Ui, value: &mut f64, lo: f64, hi: f64| -> bool {
-        ui.add(egui::DragValue::new(value).range(lo..=hi).speed(1.0))
-            .changed()
-    };
-    egui::Grid::new("riven_form_grid")
-        .num_columns(4)
-        .spacing(egui::vec2(10.0, 6.0))
-        .show(ui, |ui| {
-            ui.label("Daño %");
-            changed |= drag(ui, &mut r.dmg, -100.0, 400.0);
-            ui.label("Prob. crítico %");
-            changed |= drag(ui, &mut r.cc, -100.0, 400.0);
-            ui.end_row();
-
-            ui.label("Daño crítico %");
-            changed |= drag(ui, &mut r.cd, -100.0, 400.0);
-            ui.label("Prob. estado %");
-            changed |= drag(ui, &mut r.sc, -100.0, 400.0);
-            ui.end_row();
-
-            ui.label("Multishot %");
-            changed |= drag(ui, &mut r.ms, -100.0, 400.0);
-            ui.label("Cadencia %");
-            changed |= drag(ui, &mut r.fr, -100.0, 200.0);
-            ui.end_row();
-
-            ui.label("Recarga %");
-            changed |= drag(ui, &mut r.rl, -100.0, 200.0);
-            ui.label("Cargador %");
-            changed |= drag(ui, &mut r.mag, -100.0, 200.0);
-            ui.end_row();
-
-            ui.label("Duración estado %");
-            changed |= drag(ui, &mut r.status_duration, -100.0, 200.0);
-            ui.label("Impacto");
-            changed |= drag(ui, &mut r.impact, -100.0, 400.0);
-            ui.end_row();
-
-            ui.label("Perforación");
-            changed |= drag(ui, &mut r.puncture, -100.0, 400.0);
-            ui.label("Corte");
-            changed |= drag(ui, &mut r.slash, -100.0, 400.0);
-            ui.end_row();
+    egui::ComboBox::from_id_salt(id)
+        .width(132.0)
+        .selected_text(if selected.is_empty() {
+            "(ninguno)".to_owned()
+        } else {
+            selected.clone()
+        })
+        .show_ui(ui, |ui| {
+            for opt in options {
+                if ui.selectable_value(selected, opt.clone(), opt).changed() {
+                    changed = true;
+                }
+            }
         });
-    ui.add_space(2.0);
+    changed
+}
+
+fn riven_stat_row(
+    ui: &mut egui::Ui,
+    class: RivenClass,
+    r: &mut RivenStats,
+    def: &RivenStatDef,
+) -> bool {
+    let element = r.element.clone();
+    let faction = r.faction.clone();
+    let label = riven_stat_display_label(class, def);
+    let hint = riven_stat_hint(class, def, &element, &faction, false);
+    let ranges = riven_field_ranges(class, def, &element, &faction);
+    let mut value = r.stat(def.key);
+    let invalid = value != 0.0 && !ranges.as_ref().is_some_and(|rg| rg.accepts(value));
+    let tooltip = format!(
+        "{}: {} (valores admitidos; ver nota de rangos).\n{}",
+        def.label,
+        hint,
+        if def.modeled {
+            "Aplicado por el motor exacto de daño."
+        } else {
+            "No aplicado por el motor de daño de un objetivo (se guarda y valida)."
+        }
+    );
+    ui.label(RichText::new(label).color(if def.modeled { TEXT } else { MUTED }))
+        .on_hover_text(tooltip);
+    let (speed, lo, hi) = match def.unit {
+        "%" => (1.0, -250.0, 500.0),
+        "m" => (0.1, -5.0, 10.0),
+        "s" => (0.2, -20.0, 30.0),
+        _ => (1.0, -50.0, 100.0),
+    };
+    let response = ui.add(egui::DragValue::new(&mut value).speed(speed).range(lo..=hi));
+    let mut changed = false;
+    if response.changed() {
+        r.set_stat(def.key, value);
+        changed = true;
+    }
+    let hint_text = if invalid {
+        format!("fuera de rango · {hint}")
+    } else {
+        hint
+    };
+    ui.label(
+        RichText::new(hint_text)
+            .size(10.5)
+            .color(if invalid { ACCENT } else { MUTED }),
+    );
+    changed
+}
+
+fn riven_element_row(ui: &mut egui::Ui, class: RivenClass, r: &mut RivenStats) -> bool {
+    let def = riven_stat_def("elv").expect("elv definition");
+    let mut changed = false;
+    ui.label(RichText::new("Elemento %").color(TEXT))
+        .on_hover_text(
+            "Elemento básico (Heat, Cold, Electricity, Toxin) o combinado empalmado (Blast, \
+             Corrosive, Gas, Magnetic, Radiation, Viral). Los dos son siempre positivos.",
+        );
     ui.horizontal(|ui| {
-        ui.label("Elemento");
-        let elems = [
-            "(ninguno)",
-            "Heat",
-            "Cold",
-            "Electricity",
-            "Toxin",
-            "Blast",
-            "Corrosive",
-            "Magnetic",
-            "Radiation",
-            "Viral",
-            "Gas",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        if r.element.is_empty() {
-            r.element = "(ninguno)".to_owned();
-        }
-        if combo(ui, "riven_elem", &mut r.element, &elems) {
+        let mut selected = if clean_selector(&r.element).is_empty() {
+            "(ninguno)".to_owned()
+        } else {
+            clean_selector(&r.element).to_owned()
+        };
+        let mut options = vec!["(ninguno)".to_owned()];
+        options.extend(RIVEN_ELEMENTS.iter().map(|e| (*e).to_owned()));
+        if small_combo(ui, "riven_elem", &mut selected, &options) {
+            r.element = if selected == "(ninguno)" {
+                String::new()
+            } else {
+                selected
+            };
             changed = true;
-            if r.element == "(ninguno)" {
-                r.element.clear();
-            }
         }
-        ui.label("Elemento %");
-        changed |= drag(ui, &mut r.elem_pct, -100.0, 400.0);
+        let mut value = r.elem_pct;
+        let response = ui.add(
+            egui::DragValue::new(&mut value)
+                .speed(1.0)
+                .range(-250.0..=500.0),
+        );
+        if response.changed() {
+            r.elem_pct = value;
+            changed = true;
+        }
     });
+    let hint = riven_stat_hint(class, def, &r.element, &r.faction, false);
+    let ranges = riven_field_ranges(class, def, &r.element, &r.faction);
+    let invalid = r.elem_pct != 0.0 && !ranges.as_ref().is_some_and(|rg| rg.accepts(r.elem_pct));
+    ui.label(
+        RichText::new(if invalid {
+            format!("fuera de rango · {hint}")
+        } else {
+            hint
+        })
+        .size(10.5)
+        .color(if invalid { ACCENT } else { MUTED }),
+    );
+    changed
+}
+
+fn riven_faction_row(ui: &mut egui::Ui, class: RivenClass, r: &mut RivenStats) -> bool {
+    let def = riven_stat_def("facv").expect("facv definition");
+    let mut changed = false;
+    ui.label(RichText::new("Facción %").color(TEXT))
+        .on_hover_text(
+            "Grineer, Corpus, Infested (normales) u Orokin, Scaldra, Techrot (empalmados, \
+             siempre positivos). El negativo reduce el daño (×0.55 a ×0.76).",
+        );
     ui.horizontal(|ui| {
-        ui.label("Facción");
-        let factions = [
-            "(ninguno)",
-            "Grineer",
-            "Corpus",
-            "Infested",
-            "Orokin",
-            "Sentient",
-            "Murmur",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        if r.faction.is_empty() {
-            r.faction = "(ninguno)".to_owned();
+        let current = clean_selector(&r.faction).to_owned();
+        let mut selected = if current.is_empty() {
+            "(ninguno)".to_owned()
+        } else {
+            current.clone()
+        };
+        let mut options = vec!["(ninguno)".to_owned()];
+        options.extend(RIVEN_FACTIONS.iter().map(|f| (*f).to_owned()));
+        if !current.is_empty() && !RIVEN_FACTIONS.contains(&current.as_str()) {
+            options.push(current.clone());
         }
-        if combo(ui, "riven_fac", &mut r.faction, &factions) {
+        if small_combo(ui, "riven_fac", &mut selected, &options) {
+            r.faction = if selected == "(ninguno)" {
+                String::new()
+            } else {
+                selected
+            };
             changed = true;
-            if r.faction == "(ninguno)" {
-                r.faction.clear();
-            }
         }
-        ui.label("Facción %");
-        changed |= drag(ui, &mut r.faction_pct, -100.0, 400.0);
+        let mut value = r.faction_pct;
+        let response = ui.add(
+            egui::DragValue::new(&mut value)
+                .speed(1.0)
+                .range(-250.0..=500.0),
+        );
+        if response.changed() {
+            r.faction_pct = value;
+            changed = true;
+        }
     });
+    let hint = riven_stat_hint(class, def, &r.element, &r.faction, false);
+    let ranges = riven_field_ranges(class, def, &r.element, &r.faction);
+    let invalid =
+        r.faction_pct != 0.0 && !ranges.as_ref().is_some_and(|rg| rg.accepts(r.faction_pct));
+    let text = if invalid {
+        format!("fuera de rango · {hint}")
+    } else {
+        hint
+    };
+    ui.label(
+        RichText::new(text)
+            .size(10.5)
+            .color(if invalid { ACCENT } else { MUTED }),
+    );
+    changed
+}
+
+pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats, class: RivenClass) -> bool {
+    let mut changed = r.retain_class(class);
+    ui.label(
+        RichText::new(format!(
+            "Clase de Riven: {} · rangos normalizados 1.20× · introduce los valores tal como los \
+             muestra el juego. En gris: el motor de daño de un objetivo no aplica ese atributo al DPS \
+             (se guarda y valida igualmente).",
+            class.label()
+        ))
+        .size(10.5)
+        .color(MUTED),
+    );
+    let groups = [
+        (
+            RivenGroup::Offense,
+            "Daño y crítico",
+            "En Melee, Prob. crítico se cuenta ×2 en Heavy Attacks; Cadencia pasa a ser Velocidad de ataque.",
+        ),
+        (
+            RivenGroup::Elements,
+            "Elementos, facción y daño físico",
+            "Los elementos combinados (Blast, Corrosive, Gas, Magnetic, Radiation, Viral) y las \
+             facciones Orokin/Scaldra/Techrot son atributos empalmados (siempre positivos). El daño \
+             físico solo suele poder salir si el arma tiene al menos un 25 % de ese tipo.",
+        ),
+        (
+            RivenGroup::Spliced,
+            "Atributos empalmados (spliced)",
+            "Siempre positivos; el juego permite como máximo 1 atributo empalmado por Riven \
+             (incluido el elemento combinado o la facción Orokin/Scaldra/Techrot).",
+        ),
+        (
+            RivenGroup::Ranged,
+            "Cargador, recarga y utilidad",
+            "Cargador y Recarga afectan al DPS sostenido; el resto de utilidad no se modela en el DPS.",
+        ),
+        (
+            RivenGroup::Melee,
+            "Melee",
+            "Solo disponible en armas Melee. El optimizador modela daño, crítico, estado y velocidad \
+             de ataque normales; el resto de atributos de Heavy Attack/combos no se modela.",
+        ),
+    ];
+    for (group, title, note) in groups {
+        let defs: Vec<&RivenStatDef> = RIVEN_STATS
+            .iter()
+            .filter(|d| d.group == group && riven_stat_available(class, d))
+            .collect();
+        if defs.is_empty() {
+            continue;
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).strong().color(CYAN));
+        ui.label(RichText::new(note).size(10.5).color(MUTED));
+        egui::Grid::new(ui.id().with(("riven_group_grid", group as u8)))
+            .num_columns(3)
+            .spacing(egui::vec2(8.0, 4.0))
+            .show(ui, |ui| {
+                for def in defs {
+                    if def.key == "elv" {
+                        changed |= riven_element_row(ui, class, r);
+                    } else if def.key == "facv" {
+                        changed |= riven_faction_row(ui, class, r);
+                    } else {
+                        changed |= riven_stat_row(ui, class, r, def);
+                    }
+                    ui.end_row();
+                }
+            });
+    }
     changed
 }
 

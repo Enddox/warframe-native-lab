@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
+use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::combat::{FightSimResult, fight_sim};
 use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
 use warframe_core::web_engine::marginal::{MarginalEstimate, MarginalProgress, MarginalVariant};
@@ -155,6 +156,7 @@ impl BuildForm {
         if self.attack_index >= weapon.entries.len() {
             self.attack_index = weapon.main_idx;
         }
+        self.riven.retain_class(RivenClass::from_weapon(&weapon));
         if !self.exilus_name.is_empty() {
             let valid = cat
                 .family_mods(&model::family_for(&weapon))
@@ -212,7 +214,22 @@ impl BuildForm {
             .attack_index
             .min(weapon.entries.len().saturating_sub(1));
         let mut rv = riven_state_from_stats(&self.riven);
-        rv.on = self.use_riven && riven_has_stats(&rv);
+        let class = RivenClass::from_weapon(&weapon);
+        let has_riven = riven_has_stats(&rv);
+        if self.use_riven && has_riven {
+            let issues = validate_riven_stats(class, &self.riven);
+            if !issues.is_empty() {
+                return Err(format!(
+                    "Riven no válido: {}",
+                    issues
+                        .iter()
+                        .map(|i| i.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+        }
+        rv.on = self.use_riven && has_riven;
         let mut state = BuildState::default();
         state.w = Some(weapon.clone());
         state.idx = idx;
@@ -316,25 +333,12 @@ fn clean_label(s: &str) -> String {
 /// Converts the native `RivenStats` (percent values) into the web `RivenState`.
 pub fn riven_state_from_stats(r: &RivenStats) -> RivenState {
     let mut stats = BTreeMap::new();
-    let mut put = |key: &str, v: f64| {
+    for def in RIVEN_STATS.iter() {
+        let v = r.stat(def.key);
         if v != 0.0 && v.is_finite() {
-            stats.insert(key.to_owned(), format!("{v}"));
+            stats.insert(def.key.to_owned(), format!("{v}"));
         }
-    };
-    put("dmg", r.dmg);
-    put("cc", r.cc);
-    put("cd", r.cd);
-    put("sc", r.sc);
-    put("ms", r.ms);
-    put("fr", r.fr);
-    put("rl", r.rl);
-    put("mag", r.mag);
-    put("dur", r.status_duration);
-    put("impact", r.impact);
-    put("puncture", r.puncture);
-    put("slash", r.slash);
-    put("elv", r.elem_pct);
-    put("facv", r.faction_pct);
+    }
     RivenState {
         on: false,
         el: clean_label(&r.element),
@@ -383,7 +387,7 @@ impl Default for RivenForm {
                 ..Default::default()
             },
             b: RivenStats {
-                ms: 80.0,
+                ms: 120.0,
                 cd: 80.0,
                 ..Default::default()
             },
@@ -405,6 +409,9 @@ impl RivenForm {
             if !valid || self.attack_index >= w.entries.len() {
                 self.attack_index = w.main_idx;
             }
+            let class = RivenClass::from_weapon(&w);
+            self.a.retain_class(class);
+            self.b.retain_class(class);
             if !self.arcane_name.is_empty()
                 && !model::arcane_options(cat, &w)
                     .iter()
@@ -484,6 +491,33 @@ impl RivenForm {
         let weapon = cat
             .weapon(self.weapon_slot.label(), &self.weapon_name)
             .ok_or_else(|| "Selecciona un arma válida.".to_owned())?;
+        let class = RivenClass::from_weapon(&weapon);
+        let issues_a = validate_riven_stats(class, &self.a);
+        let issues_b = validate_riven_stats(class, &self.b);
+        if !issues_a.is_empty() || !issues_b.is_empty() {
+            let mut parts: Vec<String> = Vec::new();
+            if !issues_a.is_empty() {
+                parts.push(format!(
+                    "Riven A: {}",
+                    issues_a
+                        .iter()
+                        .map(|i| i.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+            if !issues_b.is_empty() {
+                parts.push(format!(
+                    "Riven B: {}",
+                    issues_b
+                        .iter()
+                        .map(|i| i.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+            return Err(parts.join(" "));
+        }
         let base = self.base_web_state(&weapon);
         let mut a = riven_state_from_stats(&self.a);
         a.on = true;
@@ -1028,10 +1062,16 @@ mod tests {
         rf.ensure_weapon(cat);
         rf.a.element = "(ninguno)".into();
         rf.a.faction = "Grineer".into();
-        rf.a.faction_pct = 30.0;
-        rf.a.status_duration = 40.0;
+        rf.a.faction_pct = 40.0;
+        rf.a.status_duration = 90.0;
+        rf.a.status_damage = 80.0;
+        rf.a.weak_point_damage = 200.0;
+        rf.a.weak_point_crit = 250.0;
+        rf.a.ammo_max = 100.0;
         rf.b.element = "Heat".into();
-        rf.b.elem_pct = 60.0;
+        rf.b.elem_pct = 90.0;
+        rf.b.ammo_efficiency = 50.0;
+        rf.b.reload_holstered = 90.0;
         rf.arcane_name = "Secondary Enervate".into();
         rf.arc_state = ArcaneState {
             accuracy: false,
@@ -1056,17 +1096,112 @@ mod tests {
         assert!(riven_has_stats(&b));
         assert_eq!(a.el, "");
         assert_eq!(a.fac, "Grineer");
-        assert_eq!(a.stat("facv"), "30");
-        assert_eq!(a.stat("dur"), "40");
+        assert_eq!(a.stat("facv"), "40");
+        assert_eq!(a.stat("dur"), "90");
         assert_eq!(a.stat("dmg"), "200");
+        assert_eq!(a.stat("status_damage"), "80");
+        assert_eq!(a.stat("weak_point_damage"), "200");
+        assert_eq!(a.stat("weak_point_crit"), "250");
+        assert_eq!(a.stat("ammo_max"), "100");
         assert_eq!(b.el, "Heat");
-        assert_eq!(b.stat("elv"), "60");
+        assert_eq!(b.stat("elv"), "90");
+        assert_eq!(b.stat("ammo_efficiency"), "50");
+        assert_eq!(b.stat("reload_holstered"), "90");
         assert!(b.on && a.on);
 
         rf.a = RivenStats::default();
         rf.a.element = "Heat".into();
         let (_, _, a, _) = rf.to_web_compare(cat).unwrap();
         assert!(!riven_has_stats(&a));
+    }
+
+    #[test]
+    fn riven_stats_extended_mapping_and_validation() {
+        let cat = catalog().expect("catalog");
+        for def in RIVEN_STATS.iter() {
+            let mut r = RivenStats::default();
+            r.set_stat(def.key, 123.5);
+            assert_eq!(r.stat(def.key), 123.5, "round-trip {}", def.key);
+            let rv = riven_state_from_stats(&r);
+            assert_eq!(rv.stat(def.key), "123.5", "state map {}", def.key);
+        }
+        let mut rf = RivenForm::default();
+        rf.ensure_weapon(cat);
+        // Valid default Shotgun Rivens parse.
+        let (_, _, a, b) = rf.to_web_compare(cat).unwrap();
+        assert_eq!(a.stat("dmg"), "200");
+        assert_eq!(b.stat("ms"), "120");
+
+        // Out-of-range damage (Shotgun max is 269.0).
+        rf.b.dmg = 999.0;
+        let err = rf.to_web_compare(cat).unwrap_err();
+        assert!(err.contains("Riven B") && err.contains("Daño") && err.contains("fuera de rango"));
+        rf.b.dmg = 210.0;
+
+        // Element percentage needs a selected element; combined elements are positive-only.
+        rf.a.elem_pct = 90.0;
+        let err = rf.to_web_compare(cat).unwrap_err();
+        assert!(err.contains("Elemento: elige"));
+        rf.a.element = "Viral".into();
+        assert!(rf.to_web_compare(cat).is_ok());
+        rf.a.elem_pct = 300.0;
+        let err = rf.to_web_compare(cat).unwrap_err();
+        assert!(err.contains("Viral") && err.contains("fuera de rango"));
+        rf.a.elem_pct = 90.0;
+
+        // Faction percent uses +36..+74 / -45..-24 (the wiki's x1.36..x1.74 / x0.55..x0.76).
+        rf.a.faction = "Orokin".into();
+        rf.a.faction_pct = 30.0;
+        let err = rf.to_web_compare(cat).unwrap_err();
+        assert!(err.contains("Facción") && err.contains("fuera de rango"));
+        rf.a.faction_pct = -30.0;
+        assert!(rf.to_web_compare(cat).is_ok());
+        rf.a.faction_pct = 50.0;
+        assert!(rf.to_web_compare(cat).is_ok());
+
+        // Recoil: beneficial trait is negative, negative trait is positive.
+        rf.a.recoil = -100.0;
+        assert!(rf.to_web_compare(cat).is_ok());
+        rf.a.recoil = 60.0;
+        assert!(rf.to_web_compare(cat).is_ok());
+        rf.a.recoil = -60.0;
+        let err = rf.to_web_compare(cat).unwrap_err();
+        assert!(err.contains("Retroceso") && err.contains("fuera de rango"));
+        rf.a.recoil = 0.0;
+
+        // Build form rejects invalid Rivens before starting a calculation.
+        let mut f = BuildForm::default();
+        f.ensure_weapon(cat);
+        f.use_riven = true;
+        f.riven.dmg = 999.0;
+        let err = f.to_web_state(cat, false, 30_000).unwrap_err();
+        assert!(err.contains("Riven no válido") && err.contains("Daño"));
+        f.riven.dmg = 200.0;
+        f.riven.status_damage = 100.0;
+        let (_, st) = f.to_web_state(cat, false, 30_000).unwrap();
+        assert!(st.rv.on);
+        assert_eq!(st.rv.stat("status_damage"), "100");
+
+        // Switching Riven class clears stats that cannot exist on the new class.
+        f.weapon_slot = Slot::Melee;
+        f.weapon_name = "Skana Prime".into();
+        f.ensure_weapon(cat);
+        assert_eq!(f.riven.ms, 0.0);
+        assert_eq!(f.riven.dmg, 200.0);
+        assert_eq!(f.riven.status_damage, 100.0);
+        let class = RivenClass::Melee;
+        let issues = validate_riven_stats(
+            class,
+            &RivenStats {
+                ms: 50.0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.message.contains("Multishot") && i.message.contains("no disponible"))
+        );
     }
 
     #[test]

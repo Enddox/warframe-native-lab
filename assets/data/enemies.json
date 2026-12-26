@@ -29,6 +29,7 @@
     },
     "Scaldra": {
       "scaling": "scaldra",
+      "bonus": "Scaldra",
       "mods": {
         "Impact": 0.5,
         "Corrosive": 0.5
@@ -151,6 +152,7 @@
     },
     "Techrot": {
       "scaling": "techrot",
+      "bonus": "Techrot",
       "mods": {
         "Magnetic": 0.5,
         "Cold": -0.5
