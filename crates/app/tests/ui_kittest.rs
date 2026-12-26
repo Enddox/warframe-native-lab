@@ -467,6 +467,9 @@ fn riven_compare_validation_and_start() {
 fn ranking_page_controls_and_initial_state() {
     let mut h = page_harness(Page::RivenRanking);
     assert_label(&h, "Ranking de stats Riven");
+    assert_label(&h, "Modo de ranking");
+    assert_label(&h, "Con build optimizada");
+    assert_label(&h, "Solo Riven (sin otros mods)");
     assert_label(&h, "Arma y ataque");
     assert_label(&h, "Objetivo y escenario");
     assert_label(&h, "Enemigo");
@@ -528,6 +531,7 @@ fn ranking_report_view_renders_tables() {
             note: String::new(),
         };
         RivenRankingReport {
+            mode: warframe_core::riven_ranking::RankingMode::WithBuild,
             weapon_name: "Strun Wraith".into(),
             slot: "Primary".into(),
             attack_name: "Normal Attack".into(),
@@ -611,6 +615,17 @@ fn ranking_report_view_renders_tables() {
     small.run();
     assert_label(&small, "Mejores stats negativas");
     assert_label(&small, "Riven recomendado");
+
+    // Riven-only report adapts its headings and hides the build mods line.
+    let mut only = page_harness(Page::RivenRanking);
+    let mut report = sample_report();
+    report.mode = warframe_core::riven_ranking::RankingMode::RivenOnly;
+    report.baseline_mods.clear();
+    only.state_mut().ranking.report = Some(report);
+    only.run();
+    assert_label(&only, "Arma base sin mods");
+    assert_label(&only, "Solo Riven (sin otros mods)");
+    assert!(!has_label(&only, "Build base sin Riven"));
 }
 
 #[test]

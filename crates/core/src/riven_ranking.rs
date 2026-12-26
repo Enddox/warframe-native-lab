@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::riven_shapes::{RivenShape, shape_bonus_value, shape_malus_values};
@@ -35,6 +36,26 @@ pub struct RankingProgress {
     pub stage: &'static str,
     pub done: usize,
     pub total: usize,
+}
+
+/// How the ranking measures each candidate Riven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RankingMode {
+    /// Riven fixed and the optimizer chooses the other 7 mods; baseline is the best 8-mod build
+    /// without Riven.
+    #[default]
+    WithBuild,
+    /// Only the Riven is equipped (no other mods); baseline is the bare weapon with no mods.
+    RivenOnly,
+}
+
+impl RankingMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WithBuild => "Con build optimizada",
+            Self::RivenOnly => "Solo Riven (sin otros mods)",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -104,6 +125,7 @@ pub struct RivenRecommendation {
 
 #[derive(Debug, Clone, Default)]
 pub struct RivenRankingReport {
+    pub mode: RankingMode,
     pub weapon_name: String,
     pub slot: String,
     pub attack_name: String,
@@ -330,14 +352,25 @@ fn make_riven(
     rv
 }
 
-fn is_riven_mod(m: &Value) -> bool {
-    matches!(m.get("isRiven"), Some(Value::Bool(true)))
-}
-
 struct EvalOutcome {
     rate: f64,
     ttk: f64,
     chosen: Vec<Value>,
+}
+
+struct ExactPos {
+    cand: StatCandidate,
+    value: f64,
+    rate: f64,
+    ttk: f64,
+    dps: f64,
+    gain_pct: f64,
+}
+
+struct ExactCombo {
+    rank: PositiveComboRank,
+    entries: Vec<(StatCandidate, f64)>,
+    rate: f64,
 }
 
 fn optimized_for_state(
@@ -360,49 +393,82 @@ fn optimized_for_state(
     }
 }
 
-/// Re-evaluates the mods chosen for a best-roll negative with the worst-roll negative Riven,
-/// holding the other 7 mods fixed (fast analytic evaluation, no second beam search).
-fn worst_roll_rate(
-    cat: &WebCatalog,
-    w: &WebWeapon,
-    base: &BuildState,
-    rv_worst: RivenState,
-    chosen_best: &[Value],
-) -> f64 {
-    let mut st = base.clone();
-    st.rv = rv_worst;
-    st.rv.on = true;
-    let ctx = model::context(cat, w, st.idx, &st);
-    let Some(new_riven) = ctx.fixed.iter().find(|m| is_riven_mod(m)).cloned() else {
-        return 0.0;
-    };
-    let mut chosen: Vec<Value> = chosen_best
-        .iter()
-        .map(|m| {
-            if is_riven_mod(m) {
-                new_riven.clone()
-            } else {
-                m.clone()
-            }
-        })
-        .collect();
-    if !chosen.iter().any(is_riven_mod) {
-        chosen.push(new_riven);
-    }
+/// Evaluates the Riven as the only equipped mod (no optimizer) with the exact analytic engine.
+fn fast_riven_outcome(ctx: &model::BuildContext, rv: &RivenState) -> EvalOutcome {
+    let mods: Vec<Value> = model::riven_mod(rv).into_iter().collect();
     let env = json!({
         "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
         "shieldMech": ctx.shield_mech,
     });
-    model::evaluate_build(
+    let wb = model::evaluate_build(
         &ctx.base,
-        &chosen,
+        &mods,
         &ctx.enemy,
         &env,
         &ctx.goal,
         &ctx.opts.to_json(),
-    )
-    .ev
-    .rate
+    );
+    EvalOutcome {
+        rate: wb.ev.rate,
+        ttk: wb.ev.ttk,
+        chosen: mods,
+    }
+}
+
+fn fast_bare_baseline(ctx: &model::BuildContext) -> (f64, f64) {
+    let env = json!({
+        "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
+        "shieldMech": ctx.shield_mech,
+    });
+    let wb = model::evaluate_build(
+        &ctx.base,
+        &[],
+        &ctx.enemy,
+        &env,
+        &ctx.goal,
+        &ctx.opts.to_json(),
+    );
+    (wb.ev.rate, wb.ev.ttk)
+}
+
+fn evaluate_mode(
+    cat: &WebCatalog,
+    w: &WebWeapon,
+    base: &BuildState,
+    base_ctx: &model::BuildContext,
+    mode: RankingMode,
+    rv: RivenState,
+) -> EvalOutcome {
+    match mode {
+        RankingMode::WithBuild => optimized_for_state(cat, w, base, rv),
+        RankingMode::RivenOnly => fast_riven_outcome(base_ctx, &rv),
+    }
+}
+
+/// Detects whether the optimized build uses a mod that locks the given stat (fire rate or
+/// multishot). Those mods force `b.fr = 0` / `b.ms = 0` in `configure`, so the Riven negative
+/// has literally no effect in that build.
+fn lock_note(chosen: &[Value], stat_key: &str) -> Option<String> {
+    let (lock, what) = match stat_key {
+        "fr" => ("fr", "la cadencia de disparo"),
+        "ms" => ("ms", "el multishot"),
+        _ => return None,
+    };
+    for m in chosen {
+        let locked = m
+            .get("locks")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().any(|x| x.as_str() == Some(lock)))
+            .unwrap_or(false);
+        if locked {
+            return Some(format!(
+                "La build óptima usa {} (bloquea {}); el negativo no le afecta.",
+                mod_name(m),
+                what
+            ));
+        }
+    }
+    None
 }
 
 fn mod_name(m: &Value) -> &str {
@@ -414,6 +480,7 @@ fn mod_name(m: &Value) -> &str {
 pub fn rank_riven_stats(
     cat: &WebCatalog,
     base: &BuildState,
+    mode: RankingMode,
     on_progress: &(dyn Fn(RankingProgress) + Sync),
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<RivenRankingReport>, String> {
@@ -434,29 +501,40 @@ pub fn rank_riven_stats(
     let idx = base.idx.min(w.entries.len().saturating_sub(1));
     base.idx = idx;
 
+    let base_stage = match mode {
+        RankingMode::WithBuild => "Optimizando build base sin Riven",
+        RankingMode::RivenOnly => "Evaluando arma base sin mods",
+    };
     on_progress(RankingProgress {
-        stage: "Optimizando build base sin Riven",
+        stage: base_stage,
         done: 0,
         total: 1,
     });
     let base_ctx = model::context(cat, &w, idx, &base);
-    let mut env = json!({});
-    let base_chosen = model::optimize(&base_ctx, &base_ctx.lib, &mut env, false);
-    let base_res = model::finish(cat, &base_ctx, &base_chosen, None);
-    let baseline_rate = base_res.built.ev.rate;
-    let baseline_ttk = base_res.built.ev.ttk;
-    let pool = base_res
-        .enemy
-        .get("pool")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
+    let (baseline_rate, baseline_ttk, baseline_mods, enemy) = match mode {
+        RankingMode::WithBuild => {
+            let mut env = json!({});
+            let base_chosen = model::optimize(&base_ctx, &base_ctx.lib, &mut env, false);
+            let base_res = model::finish(cat, &base_ctx, &base_chosen, None);
+            let mods: Vec<String> = base_res
+                .chosen
+                .iter()
+                .map(|m| mod_name(m).to_string())
+                .collect();
+            (
+                base_res.built.ev.rate,
+                base_res.built.ev.ttk,
+                mods,
+                base_res.enemy.clone(),
+            )
+        }
+        RankingMode::RivenOnly => {
+            let (rate, ttk) = fast_bare_baseline(&base_ctx);
+            (rate, ttk, Vec::new(), base_ctx.enemy.clone())
+        }
+    };
+    let pool = enemy.get("pool").and_then(Value::as_f64).unwrap_or(0.0);
     let baseline_dps = pool * baseline_rate;
-    let baseline_mods: Vec<String> = base_res
-        .chosen
-        .iter()
-        .map(|m| mod_name(m).to_string())
-        .collect();
-    let enemy = base_res.enemy.clone();
     let enemy_name = enemy
         .get("name")
         .and_then(Value::as_str)
@@ -473,7 +551,7 @@ pub fn rank_riven_stats(
         .unwrap_or("")
         .to_string();
     on_progress(RankingProgress {
-        stage: "Optimizando build base sin Riven",
+        stage: base_stage,
         done: 1,
         total: 1,
     });
@@ -492,154 +570,33 @@ pub fn rank_riven_stats(
         return Err("No hay estadísticas de Riven modeladas para este arma.".to_string());
     }
     let ref_shape = RivenShape::TwoOne;
-    let mut screen_jobs: Vec<(usize, f64)> = Vec::new();
-    for (i, c) in candidates.iter().enumerate() {
-        if let Some(v) = shape_bonus_value(class, c.shape_key, ref_shape) {
-            screen_jobs.push((i, v));
-        }
-    }
+    let positive_jobs: Vec<(usize, f64)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| shape_bonus_value(class, c.shape_key, ref_shape).map(|v| (i, v)))
+        .collect();
 
-    // ---------- fast analytic screening of every positive candidate ----------
+    // ---------- evaluate every modeled positive candidate (no screening bias) ----------
     on_progress(RankingProgress {
-        stage: "Cribando stats positivas",
+        stage: "Evaluando stats positivas",
         done: 0,
-        total: screen_jobs.len(),
+        total: positive_jobs.len(),
     });
-    let screen_done = AtomicUsize::new(0);
-    let eval_env = json!({
-        "T": if base_ctx.t != 0.0 { base_ctx.t } else { 60.0 },
-        "shieldMech": base_ctx.shield_mech,
-    });
-    let opts_json = base_ctx.opts.to_json();
-    let screen_results: Vec<(usize, f64)> = screen_jobs
+    let pos_done = AtomicUsize::new(0);
+    let pos_results: Vec<Option<ExactPos>> = positive_jobs
         .par_iter()
-        .filter_map(|&(ci, value)| {
+        .map(|&(ci, value)| {
             if cancelled() {
                 return None;
             }
             let cand = &candidates[ci];
-            let rv = make_riven(&[(&cand.clone(), value)], None);
-            let riven_mod = model::riven_mod(&rv)?;
-            let mut best_rate = f64::NEG_INFINITY;
-            let mut try_mods = |mods: &[Value]| {
-                let wb = model::evaluate_build(
-                    &base_ctx.base,
-                    mods,
-                    &base_ctx.enemy,
-                    &eval_env,
-                    &base_ctx.goal,
-                    &opts_json,
-                );
-                if wb.ev.rate.is_finite() && wb.ev.rate > best_rate {
-                    best_rate = wb.ev.rate;
-                }
-            };
-            if base_chosen.is_empty() {
-                try_mods(std::slice::from_ref(&riven_mod));
-            } else {
-                for drop in 0..base_chosen.len() {
-                    let mut mods: Vec<Value> = base_chosen
-                        .iter()
-                        .enumerate()
-                        .filter(|(j, _)| *j != drop)
-                        .map(|(_, m)| m.clone())
-                        .collect();
-                    mods.push(riven_mod.clone());
-                    try_mods(&mods);
-                }
-            }
-            let d = screen_done.fetch_add(1, Ordering::SeqCst) + 1;
-            on_progress(RankingProgress {
-                stage: "Cribando stats positivas",
-                done: d,
-                total: screen_jobs.len(),
-            });
-            if best_rate.is_finite() {
-                Some((ci, best_rate))
-            } else {
-                None
-            }
-        })
-        .collect();
-    if cancelled() {
-        return Ok(None);
-    }
-    if screen_results.is_empty() {
-        return Err("No se pudo evaluar ninguna estadística positiva para este arma.".to_string());
-    }
-    let mut screened = screen_results;
-    screened.sort_by(|a, b| b.1.total_cmp(&a.1));
-
-    // Stratified exact selection: top generic stats, top 2 elements, target faction, then fill.
-    let mut selected: Vec<usize> = Vec::new();
-    let add = |ci: usize, selected: &mut Vec<usize>| {
-        if selected.len() < 8 && !selected.contains(&ci) {
-            selected.push(ci);
-        }
-    };
-    for (ci, _) in screened.iter() {
-        if selected.len() >= 4 {
-            break;
-        }
-        if candidates[*ci].kind == CandidateKind::Generic {
-            add(*ci, &mut selected);
-        }
-    }
-    let mut elements = 0;
-    for (ci, _) in screened.iter() {
-        if elements >= 2 || selected.len() >= 8 {
-            break;
-        }
-        if candidates[*ci].kind == CandidateKind::Element {
-            if !selected.contains(ci) {
-                add(*ci, &mut selected);
-                elements += 1;
-            }
-        }
-    }
-    if let Some((ci, _)) = screened
-        .iter()
-        .find(|(ci, _)| candidates[*ci].kind == CandidateKind::Faction)
-    {
-        add(*ci, &mut selected);
-    }
-    for (ci, _) in screened.iter() {
-        if selected.len() >= 8 {
-            break;
-        }
-        add(*ci, &mut selected);
-    }
-
-    // ---------- exact single-positive evaluation ----------
-    struct ExactPos {
-        cand: StatCandidate,
-        value: f64,
-        rate: f64,
-        ttk: f64,
-        dps: f64,
-        gain_pct: f64,
-    }
-    on_progress(RankingProgress {
-        stage: "Evaluando stats positivas",
-        done: 0,
-        total: selected.len(),
-    });
-    let pos_done = AtomicUsize::new(0);
-    let pos_results: Vec<Option<ExactPos>> = selected
-        .par_iter()
-        .map(|&ci| {
-            if cancelled() {
-                return None;
-            }
-            let cand = candidates[ci].clone();
-            let value = shape_bonus_value(class, cand.shape_key, ref_shape)?;
-            let rv = make_riven(&[(&cand.clone(), value)], None);
-            let out = optimized_for_state(cat, &w, &base, rv);
+            let rv = make_riven(&[(cand, value)], None);
+            let out = evaluate_mode(cat, &w, &base, &base_ctx, mode, rv);
             let d = pos_done.fetch_add(1, Ordering::SeqCst) + 1;
             on_progress(RankingProgress {
                 stage: "Evaluando stats positivas",
                 done: d,
-                total: selected.len(),
+                total: positive_jobs.len(),
             });
             let gain_pct = if baseline_rate > 1e-12 {
                 (out.rate / baseline_rate - 1.0) * 100.0
@@ -647,7 +604,7 @@ pub fn rank_riven_stats(
                 0.0
             };
             Some(ExactPos {
-                cand,
+                cand: cand.clone(),
                 value,
                 rate: out.rate,
                 ttk: out.ttk,
@@ -676,8 +633,62 @@ pub fn rank_riven_stats(
         })
         .collect();
 
-    // ---------- exact legal positive combinations (pairs and triples) ----------
-    let pool_n = exact_pos.len().min(5);
+    // ---------- legal positive combinations (pairs and triples) ----------
+    let pool_size = match mode {
+        RankingMode::WithBuild => 6,
+        RankingMode::RivenOnly => 10,
+    };
+    let generic_quota = match mode {
+        RankingMode::WithBuild => 3,
+        RankingMode::RivenOnly => 5,
+    };
+    let element_quota = match mode {
+        RankingMode::WithBuild => 2,
+        RankingMode::RivenOnly => 3,
+    };
+    let mut pool_indices: Vec<usize> = Vec::new();
+    let add_idx = |i: usize, v: &mut Vec<usize>| {
+        if v.len() < pool_size && !v.contains(&i) {
+            v.push(i);
+        }
+    };
+    let mut n_generic = 0;
+    for (i, p) in exact_pos.iter().enumerate() {
+        if p.cand.kind == CandidateKind::Generic {
+            add_idx(i, &mut pool_indices);
+            n_generic += 1;
+            if n_generic >= generic_quota {
+                break;
+            }
+        }
+    }
+    let mut n_elements = 0;
+    for (i, p) in exact_pos.iter().enumerate() {
+        if p.cand.kind == CandidateKind::Element {
+            let before = pool_indices.len();
+            add_idx(i, &mut pool_indices);
+            if pool_indices.len() > before {
+                n_elements += 1;
+                if n_elements >= element_quota {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some((i, _)) = exact_pos
+        .iter()
+        .enumerate()
+        .find(|(_, p)| p.cand.kind == CandidateKind::Faction)
+    {
+        add_idx(i, &mut pool_indices);
+    }
+    for i in 0..exact_pos.len() {
+        if pool_indices.len() >= pool_size {
+            break;
+        }
+        add_idx(i, &mut pool_indices);
+    }
+
     let combo_legal = |items: &[usize]| -> bool {
         let mut keys: HashSet<&'static str> = HashSet::new();
         let mut spliced = 0;
@@ -699,36 +710,30 @@ pub fn rank_riven_stats(
             .product()
     };
     let mut pairs: Vec<Vec<usize>> = Vec::new();
-    for i in 0..pool_n {
-        for j in (i + 1)..pool_n {
-            if combo_legal(&[i, j]) {
-                pairs.push(vec![i, j]);
+    for a in 0..pool_indices.len() {
+        for b in (a + 1)..pool_indices.len() {
+            let items = vec![pool_indices[a], pool_indices[b]];
+            if combo_legal(&items) {
+                pairs.push(items);
             }
         }
     }
     let mut triples: Vec<Vec<usize>> = Vec::new();
-    for i in 0..pool_n {
-        for j in (i + 1)..pool_n {
-            for k in (j + 1)..pool_n {
-                if combo_legal(&[i, j, k]) {
-                    triples.push(vec![i, j, k]);
+    for a in 0..pool_indices.len() {
+        for b in (a + 1)..pool_indices.len() {
+            for c in (b + 1)..pool_indices.len() {
+                let items = vec![pool_indices[a], pool_indices[b], pool_indices[c]];
+                if combo_legal(&items) {
+                    triples.push(items);
                 }
             }
         }
     }
     pairs.sort_by(|a, b| heuristic(b).total_cmp(&heuristic(a)));
     triples.sort_by(|a, b| heuristic(b).total_cmp(&heuristic(a)));
-    pairs.truncate(4);
-    triples.truncate(6);
     let mut combo_item_sets: Vec<Vec<usize>> = pairs;
     combo_item_sets.extend(triples);
-    combo_item_sets.sort_by(|a, b| heuristic(b).total_cmp(&heuristic(a)));
 
-    struct ExactCombo {
-        rank: PositiveComboRank,
-        entries: Vec<(StatCandidate, f64)>,
-        rate: f64,
-    }
     let mut combo_jobs: Vec<(RivenShape, Vec<(StatCandidate, f64)>)> = Vec::new();
     for items in &combo_item_sets {
         let shape = if items.len() == 2 {
@@ -764,10 +769,9 @@ pub fn rank_riven_stats(
             if cancelled() {
                 return None;
             }
-            let pairs_ref: Vec<(&StatCandidate, f64)> =
-                entries.iter().map(|(c, v)| (c, *v)).collect();
-            let rv = make_riven(&pairs_ref, None);
-            let out = optimized_for_state(cat, &w, &base, rv);
+            let refs: Vec<(&StatCandidate, f64)> = entries.iter().map(|(c, v)| (c, *v)).collect();
+            let rv = make_riven(&refs, None);
+            let out = evaluate_mode(cat, &w, &base, &base_ctx, mode, rv);
             let d = combo_done.fetch_add(1, Ordering::SeqCst) + 1;
             on_progress(RankingProgress {
                 stage: "Evaluando combinaciones positivas",
@@ -818,7 +822,20 @@ pub fn rank_riven_stats(
             best.entries.iter().map(|(c, _)| c.stat_key).collect();
         let pos_has_faction = pos_keys.contains("facv");
         let mut neg_cands: Vec<StatCandidate> = Vec::new();
-        for key in ["dmg", "cc", "cd", "sc", "ms", "fr", "rl", "mag", "dur"] {
+        for key in [
+            "dmg",
+            "cc",
+            "cd",
+            "sc",
+            "ms",
+            "fr",
+            "rl",
+            "mag",
+            "dur",
+            "status_damage",
+            "weak_point_damage",
+            "weak_point_crit",
+        ] {
             if pos_keys.contains(key) {
                 continue;
             }
@@ -906,9 +923,12 @@ pub fn rank_riven_stats(
                     return None;
                 }
                 let rv_best = make_riven(&pos_refs, Some((&job.cand, job.best)));
-                let out = optimized_for_state(cat, &w, &base, rv_best);
+                let out_best = evaluate_mode(cat, &w, &base, &base_ctx, mode, rv_best);
+                if cancelled() {
+                    return None;
+                }
                 let rv_worst = make_riven(&pos_refs, Some((&job.cand, job.worst)));
-                let worst_rate = worst_roll_rate(cat, &w, &base, rv_worst, &out.chosen);
+                let out_worst = evaluate_mode(cat, &w, &base, &base_ctx, mode, rv_worst);
                 let d = neg_done.fetch_add(1, Ordering::SeqCst) + 1;
                 on_progress(RankingProgress {
                     stage: "Evaluando stats negativas",
@@ -916,24 +936,29 @@ pub fn rank_riven_stats(
                     total: neg_jobs.len(),
                 });
                 let penalty_best = if ref_rate > 1e-12 {
-                    (out.rate / ref_rate - 1.0) * 100.0
+                    (out_best.rate / ref_rate - 1.0) * 100.0
                 } else {
                     0.0
                 };
                 let penalty_worst = if ref_rate > 1e-12 {
-                    (worst_rate / ref_rate - 1.0) * 100.0
+                    (out_worst.rate / ref_rate - 1.0) * 100.0
                 } else {
                     0.0
                 };
-                let note = if job.cand.stat_key == "facv" {
+                let mut notes: Vec<String> = Vec::new();
+                if job.cand.stat_key == "facv" {
                     if !enemy_bonus.is_empty() && job.cand.faction == enemy_bonus {
-                        format!("Afecta al objetivo actual ({})", job.cand.faction)
+                        notes.push(format!("Afecta al objetivo actual ({})", job.cand.faction));
                     } else {
-                        format!("No afecta a este objetivo; sí contra {}", job.cand.faction)
+                        notes.push(format!(
+                            "No afecta a este objetivo; sí contra {}",
+                            job.cand.faction
+                        ));
                     }
-                } else {
-                    String::new()
-                };
+                }
+                if let Some(lock) = lock_note(&out_best.chosen, job.cand.stat_key) {
+                    notes.push(lock);
+                }
                 Some(NegativeStatRank {
                     id: job.cand.id.clone(),
                     label: job.cand.label.clone(),
@@ -942,9 +967,9 @@ pub fn rank_riven_stats(
                     worst_value: job.worst,
                     penalty_best_pct: penalty_best,
                     penalty_worst_pct: penalty_worst,
-                    dps_best: pool * out.rate,
-                    ttk_best: out.ttk,
-                    note,
+                    dps_best: pool * out_best.rate,
+                    ttk_best: out_best.ttk,
+                    note: notes.join(" "),
                 })
             })
             .collect();
@@ -952,7 +977,12 @@ pub fn rank_riven_stats(
             return Ok(None);
         }
         let mut negs: Vec<NegativeStatRank> = neg_results;
-        negs.sort_by(|a, b| b.penalty_best_pct.total_cmp(&a.penalty_best_pct));
+        negs.sort_by(|a, b| {
+            b.penalty_best_pct
+                .total_cmp(&a.penalty_best_pct)
+                .then_with(|| b.penalty_worst_pct.total_cmp(&a.penalty_worst_pct))
+                .then_with(|| a.label.cmp(&b.label))
+        });
 
         let rec_positive_entries = best.rank.entries.clone();
         let best_neg = negs.first().cloned();
@@ -963,11 +993,18 @@ pub fn rank_riven_stats(
                 } else {
                     0.0
                 };
-                let mut note = format!(
-                    "Forma {}: negativos al mejor roll ({}). ",
-                    shape.label(),
-                    format_value(n.best_value, n.unit)
-                );
+                let mut note = match mode {
+                    RankingMode::WithBuild => format!(
+                        "Forma {}: negativos al mejor roll ({}), re-optimizando los 7 mods. ",
+                        shape.label(),
+                        format_value(n.best_value, n.unit)
+                    ),
+                    RankingMode::RivenOnly => format!(
+                        "Forma {} (solo Riven): negativo al mejor roll ({}). ",
+                        shape.label(),
+                        format_value(n.best_value, n.unit)
+                    ),
+                };
                 if !n.note.is_empty() {
                     note.push_str(&n.note);
                 }
@@ -1030,6 +1067,7 @@ pub fn rank_riven_stats(
         .unwrap_or("Normal Attack")
         .to_string();
     Ok(Some(RivenRankingReport {
+        mode,
         weapon_name: w.name.clone(),
         slot: w.slot.clone(),
         attack_name,

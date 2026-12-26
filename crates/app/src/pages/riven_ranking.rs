@@ -2,7 +2,8 @@ use eframe::egui::{self, RichText};
 use serde_json::Value;
 use warframe_core::Slot;
 use warframe_core::riven_ranking::{
-    NegativeStatRank, PositiveComboRank, PositiveStatRank, RivenRankingReport, RivenRecommendation,
+    NegativeStatRank, PositiveComboRank, PositiveStatRank, RankingMode, RivenRankingReport,
+    RivenRecommendation,
 };
 use warframe_core::web_engine::WebCatalog;
 
@@ -139,13 +140,35 @@ fn weapon_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) 
     ui.add_space(4.0);
     ui.label(
         RichText::new(
-            "El ranking usa una build base de 8 mods optimizada para este objetivo (sin arcano, \
-             Exilus, Progenitor ni Incarnon). El Riven ocupa 1 slot y los otros 7 mods se \
-             re-optimizan para cada candidato.",
+            "Sin arcano, Exilus, Progenitor ni Incarnon. El Riven candidato ocupa 1 slot; en \
+             modo con build los otros 7 mods se re-optimizan para cada candidato.",
         )
         .size(10.5)
         .color(MUTED),
     );
+}
+
+fn mode_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Modo de ranking").strong().color(CYAN));
+        for m in [RankingMode::WithBuild, RankingMode::RivenOnly] {
+            if ui.selectable_label(form.mode == m, m.label()).clicked() {
+                form.mode = m;
+            }
+        }
+    });
+    let note = match form.mode {
+        RankingMode::WithBuild => {
+            "Con build: se optimiza una build base de 8 mods sin Riven para este objetivo y cada \
+             candidato se evalúa con el optimizador exacto eligiendo los otros 7 mods. Base = \
+             mejor build sin Riven."
+        }
+        RankingMode::RivenOnly => {
+            "Solo Riven: no se equipa ningún otro mod; el candidato se evalúa tal cual con el \
+             motor exacto. Base = arma sin mods."
+        }
+    };
+    ui.label(RichText::new(note).size(10.5).color(MUTED));
 }
 
 fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
@@ -383,7 +406,7 @@ fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation) {
                 let value = rec.negative_value.unwrap_or(n.best_value);
                 ui.label(
                     RichText::new(format!(
-                        "− {} {} {}",
+                        "Negativo: {} {} {}",
                         n.label,
                         fmt_signed(value, n.unit),
                         if n.note.is_empty() {
@@ -421,10 +444,20 @@ fn wide_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str) {
+    let with_build = report.mode == RankingMode::WithBuild;
     wide_card(ui, |ui| {
-        section_title(ui, "Build base sin Riven", "");
+        section_title(
+            ui,
+            if with_build {
+                "Build base sin Riven"
+            } else {
+                "Arma base sin mods"
+            },
+            "",
+        );
         ui.horizontal_wrapped(|ui| {
             badge(ui, report.class.label(), GOLD);
+            badge(ui, report.mode.label(), CYAN);
             ui.label(
                 RichText::new(format!(
                     "{} · {} · {} · {} nivel {}",
@@ -459,20 +492,33 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             );
         });
         ui.add_space(4.0);
+        if report.baseline_mods.is_empty() {
+            ui.label(
+                RichText::new("Base sin mods equipados (el Riven candidato es el único mod).")
+                    .size(11.0)
+                    .color(MUTED),
+            );
+        } else {
+            ui.label(
+                RichText::new(format!(
+                    "Mods de la build base: {}",
+                    report.baseline_mods.join(" · ")
+                ))
+                .size(11.0)
+                .color(MUTED),
+            );
+        }
+        let base_label = if with_build {
+            "mejor build de 8 mods sin Riven"
+        } else {
+            "arma sin mods"
+        };
         ui.label(
             RichText::new(format!(
-                "Mods de la build base: {}",
-                report.baseline_mods.join(" · ")
-            ))
-            .size(11.0)
-            .color(MUTED),
-        );
-        ui.label(
-            RichText::new(
                 "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s \
-                 (motor analítico exacto). Los porcentajes comparan siempre contra esta build base \
-                 sin Riven.",
-            )
+                 (motor analítico exacto). Los porcentajes comparan siempre contra la base sin \
+                 Riven ({base_label})."
+            ))
             .size(10.5)
             .color(MUTED),
         );
@@ -483,8 +529,14 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
         section_title(
             ui,
             "Mejores stats positivas",
-            "Cada stat se probó por separado en un Riven con su valor máximo de +2 -1; el \
-             optimizador elige los otros 7 mods. Las sinergias están en la tabla de combinaciones.",
+            if with_build {
+                "Cada stat se probó por separado en un Riven con su valor máximo de +2 -1; el \
+                 optimizador exacto elige los otros 7 mods. Las sinergias están en la tabla de \
+                 combinaciones."
+            } else {
+                "Cada stat se probó por separado con solo el Riven equipado (sin otros mods) y su \
+                 valor máximo de +2 -1. Las sinergias están en la tabla de combinaciones."
+            },
         );
         positive_table(ui, &report.positives);
     });
@@ -495,8 +547,16 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             section_title(
                 ui,
                 "Mejores combinaciones positivas",
-                "Formas +3 -1 / +2 -1: los positivos llevan los valores reforzados por incluir un \
-                 negativo (el negativo elegido se puntúa en la tabla siguiente).",
+                if with_build {
+                    "Todas las combinaciones legales +3 -1 y +2 -1 del pool de mejores stats \
+                     (sin repetir elemento/facción, máx. 1 empalmado); los positivos llevan los \
+                     valores reforzados por incluir un negativo, que se puntúa en la tabla \
+                     siguiente. Cada combinación se evalúa con el optimizador exacto."
+                } else {
+                    "Todas las combinaciones legales +3 -1 y +2 -1 del pool de mejores stats \
+                     (sin repetir elemento/facción, máx. 1 empalmado) con solo el Riven equipado. \
+                     Los positivos llevan los valores reforzados por incluir un negativo."
+                },
             );
             combos_table(ui, &report.combos);
         });
@@ -508,9 +568,17 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             section_title(
                 ui,
                 "Mejores stats negativas",
-                "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva. Se \
-                 optimiza con la mejor tirada del negativo y se recalcula la peor tirada con los \
-                 mismos mods. % negativo = pérdida; % positivo = ganancia.",
+                if with_build {
+                    "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva. \
+                     Cada negativo se evalúa con la mejor y la peor tirada re-optimizando los \
+                     otros 7 mods. % negativo = pérdida; % positivo = ganancia. Si la build \
+                     óptima usa un mod que bloquea esa stat (p. ej. Semi-Shotgun Cannonade bloquea \
+                     cadencia), la nota lo indica."
+                } else {
+                    "Ordenadas por menor pérdida de DPS frente a la mejor combinación positiva, \
+                     con solo el Riven equipado. Cada negativo se evalúa con la mejor y la peor \
+                     tirada. % negativo = pérdida; % positivo = ganancia."
+                },
             );
             negatives_table(ui, &report.negatives);
             if !report.unmodeled_negatives.is_empty() {
@@ -587,8 +655,8 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
                 ui.label(
                     RichText::new(
-                        "Elige arma y objetivo: el motor exacto puntúa las mejores stats \
-                         positivas, combinaciones y negativas para ese arma.",
+                        "Elige modo (con build optimizada o solo Riven), arma y objetivo: el motor \
+                         exacto puntúa las mejores stats positivas, combinaciones y negativas.",
                     )
                     .color(MUTED),
                 );
@@ -597,6 +665,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
 
             card(ui, |ui| {
                 ui.add_enabled_ui(!loading, |ui| {
+                    mode_controls(ui, &mut form);
                     if ui.available_width() >= 760.0 {
                         ui.columns(2, |cols| {
                             weapon_controls(&mut cols[0], cat, &mut form);
@@ -633,9 +702,10 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 if loading {
                     ui.label(
                         RichText::new(
-                            "El ranking ejecuta el optimizador exacto varias veces por candidato \
-                             (cribado analítico + evaluación exacta). Puede tardar unos segundos; \
-                             puedes seguir usando otras pestañas o cancelar.",
+                            "El ranking ejecuta el optimizador exacto para cada stat positiva, \
+                             combinación legal y negativo (mejor y peor tirada). Con build puede \
+                             tardar decenas de segundos; solo Riven es casi instantáneo. Puedes \
+                             seguir usando otras pestañas o cancelar.",
                         )
                         .size(10.5)
                         .color(MUTED),
@@ -660,10 +730,11 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     );
                     ui.label(
                         RichText::new(
-                            "Elige arma, modo de ataque, enemigo y escenario y pulsa «Rankear \
-                             stats Riven». Se probarán todas las estadísticas positivas \
-                             disponibles, sus mejores combinaciones legales y los negativos \
-                             modelados; los atributos de utilidad no modelados se listan aparte.",
+                            "Elige el modo, arma, modo de ataque, enemigo y escenario y pulsa \
+                             «Rankear stats Riven». Se probarán todas las estadísticas positivas \
+                             modeladas, todas las combinaciones legales del pool de mejores stats \
+                             y los negativos modelados; los atributos de utilidad no modelados se \
+                             listan aparte.",
                         )
                         .color(TEXT),
                     );

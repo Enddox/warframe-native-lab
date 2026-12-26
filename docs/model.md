@@ -37,15 +37,20 @@ Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026 y se embeb
 
 ### Ranking de stats Riven por arma (`riven_ranking.rs`)
 
-`rank_riven_stats` puntúa las estadísticas de Riven para un arma, ataque y objetivo concretos con el optimizador exacto:
+`rank_riven_stats` puntúa las estadísticas de Riven para un arma, ataque y objetivo concretos con el optimizador exacto, en dos modos (`RankingMode`):
 
-1. Optimiza la build base sin Riven y guarda DPS efectivo (`pool × muertes/s`), TTK y los 8 mods.
-2. Criba todas las stats positivas modeladas (genéricas, elementos básicos/combinados y la facción del objetivo; los físicos solo si el arma tiene ≥25 % de ese tipo) sustituyendo analíticamente un mod de la build base; después evalúa exactamente con `optimize` + `finish` una selección estratificada de 8 (genéricas, elementos y facción).
-3. Evalúa con el optimizador exacto las mejores combinaciones legales de 2 y 3 positivos: sin repetir elemento/facción, máximo un atributo empalmado, con los valores exactos por forma `+2 -1` / `+3 -1` de `riven_shapes.rs` (generado de la tabla de la wiki).
-4. Sobre la mejor combinación positiva, evalúa cada negativo modelado (genéricos con malus, físicos elegibles y facciones Grineer/Corpus/Infested) con su mejor tirada; el peor roll se recalcula con la misma build de mods. Se ordenan por menor pérdida de DPS (pueden salir negativos beneficiosos o indiferentes si el objetivo/estrategia lo permite).
+- **`WithBuild` (con build optimizada)**: cada candidato se evalúa con `optimize` + `finish` (el Riven ocupa un slot fijo y el optimizador elige los otros 7 mods). La base es la mejor build de 8 mods sin Riven.
+- **`RivenOnly` (solo Riven)**: el candidato es el único mod equipado y se evalúa directamente con `evaluate_build` (sin optimizador). La base es el arma sin mods. Es casi instantáneo.
+
+Pasos en ambos modos:
+
+1. Calcula la base sin Riven y guarda DPS efectivo (`pool × muertes/s`), TTK y, en modo con build, los 8 mods.
+2. Evalúa **todas** las stats positivas modeladas por separado (genéricas, elementos básicos/combinados y la facción del objetivo; los físicos solo si el arma tiene ≥25 % de ese tipo), cada una con su valor máximo de `+2 -1`; no hay cribado analítico que pueda descartar una stat.
+3. Evalúa **todas** las combinaciones legales de 2 y 3 positivos del pool de mejores stats (3 genéricas + 2 elementos + facción en `WithBuild`; 5 + 3 + facción en `RivenOnly`): sin repetir elemento/facción, máximo un atributo empalmado, con los valores exactos por forma `+2 -1` / `+3 -1` de `riven_shapes.rs` (generado de la tabla de la wiki).
+4. Sobre la mejor combinación positiva, evalúa cada negativo modelado (genéricos con malus — incluidos `status_damage`/`weak_point_*` si tienen rango —, físicos elegibles y facciones Grineer/Corpus/Infested) con su mejor y su peor tirada, re-optimizando los otros 7 mods en `WithBuild`. Se ordenan por menor pérdida de DPS (mejor tirada, desempate por peor tirada y nombre; pueden salir negativos beneficiosos o indiferentes). Las notas indican si la build óptima usa un mod con `locks` sobre esa stat (p. ej. Semi-Shotgun Cannonade → `locks: ["fr"]` bloquea cadencia y el negativo no afecta), o si una facción no afecta al objetivo.
 5. Lista los negativos no modelados con su rango de la wiki, sin efecto en el DPS, y propone un Riven recomendado (mejor combinación + mejor negativo modelado al mejor roll).
 
-El ranking usa la tasa/TTK analítica de `engage` del optimizador (el optimizador internamente ya decide los 8 mods con cribado determinista y carrera Monte Carlo). No hace `fightSim`/IC adicional por candidato ni agota todas las combinaciones posibles; los porcentajes son siempre frente a la build base sin Riven.
+El ranking usa la tasa/TTK analítica de `engage` del optimizador (el optimizador internamente ya decide los 8 mods con cribado determinista y carrera Monte Carlo). No hace `fightSim`/IC adicional por candidato; los porcentajes son siempre frente a la base sin Riven del modo elegido. En `WithBuild` el cálculo completo tarda decenas de segundos en release (~40 s para Strun Wraith); en `RivenOnly` es casi instantáneo.
 
 ### Búsqueda exhaustiva
 
@@ -65,7 +70,7 @@ El ranking usa la tasa/TTK analítica de `engage` del optimizador (el optimizado
 - `tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
 - `tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, búsqueda exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye snapshot estricto de Skana + Pressure Point forzado contra la web.
 - `tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, rangos por clase, límites, signo de Retroceso, porcentaje de Facción, selectores y mapeo al motor; más 2 tests unitarios en `riven_stats.rs`.
-- `tests/riven_ranking.rs`: pruebas de rangos por forma, cancelación y smoke completo (ignorado por lento, se ejecuta en release) del ranking de Strun Wraith.
+- `tests/riven_ranking.rs`: pruebas de rangos por forma, cancelación, ranking completo en modo Solo Riven y smoke completo en modo Con build (ignorado por lento, se ejecuta en release) del ranking de Strun Wraith.
 - `examples/web_engine_audit.rs`: auditoría de los 5 casos del fixture con el motor exacto.
 - Pruebas adicionales compararon 24 escenarios extra contra el motor TypeScript real (arcanos, Galvanized, Chipflip, melee, escudos, haces) sin divergencias.
 

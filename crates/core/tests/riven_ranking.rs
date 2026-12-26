@@ -1,4 +1,4 @@
-use warframe_core::riven_ranking::rank_riven_stats;
+use warframe_core::riven_ranking::{RankingMode, rank_riven_stats};
 use warframe_core::riven_shapes::{
     RivenShape, shape_bonus_value, shape_malus_values, shape_ranges,
 };
@@ -166,8 +166,65 @@ fn ranking_returns_none_when_cancelled_before_work() {
     state.idx = w.main_idx;
     let progress = |_p| {};
     let cancelled = || true;
-    let out = rank_riven_stats(cat, &state, &progress, &cancelled).unwrap();
+    let out = rank_riven_stats(cat, &state, RankingMode::WithBuild, &progress, &cancelled).unwrap();
     assert!(out.is_none());
+}
+
+#[test]
+fn rank_riven_only_evaluates_just_the_riven() {
+    let cat = catalog().expect("catalog");
+    let w = cat.weapon("Primary", "Strun Wraith").expect("weapon");
+    let mut state = BuildState::default();
+    state.w = Some(w.clone());
+    state.idx = w.main_idx;
+    state.custom = EnemyConfig {
+        faction: "Grineer".into(),
+        health: 100.0,
+        shield: 0.0,
+        armor: 100.0,
+        cap: 0.0,
+        base: 1.0,
+    };
+    state.level = 60.0;
+    state.t = 60.0;
+    state.reload = true;
+    state.cond = true;
+    let report = rank_riven_stats(cat, &state, RankingMode::RivenOnly, &|_p| {}, &|| false)
+        .expect("ranking ok")
+        .expect("ranking not cancelled");
+    assert_eq!(report.mode, RankingMode::RivenOnly);
+    assert!(report.baseline_mods.is_empty());
+    assert!(report.baseline_dps > 0.0 && report.baseline_ttk > 0.0);
+    assert!(!report.positives.is_empty());
+    assert!(
+        report
+            .positives
+            .windows(2)
+            .all(|w| w[0].gain_pct >= w[1].gain_pct)
+    );
+    assert!(!report.combos.is_empty());
+    assert!(report.combos.windows(2).all(|w| w[0].dps >= w[1].dps));
+    for c in &report.combos {
+        assert!(matches!(c.shape, RivenShape::TwoOne | RivenShape::ThreeOne));
+        assert_eq!(c.entries.len(), c.shape.positives());
+        assert!(c.entries.iter().filter(|e| e.spliced).count() <= 1);
+    }
+    assert!(!report.negatives.is_empty());
+    assert!(
+        report
+            .negatives
+            .windows(2)
+            .all(|w| w[0].penalty_best_pct >= w[1].penalty_best_pct)
+    );
+    for n in &report.negatives {
+        assert!(n.dps_best > 0.0 && n.ttk_best > 0.0);
+        assert!(n.penalty_worst_pct <= n.penalty_best_pct + 1e-6);
+    }
+    let rec = report.recommendation.as_ref().expect("recommendation");
+    assert!(rec.dps > 0.0 && rec.ttk > 0.0);
+    assert!(rec.gain_pct > 0.0);
+    assert_eq!(rec.positives, report.combos[0].entries);
+    assert!(rec.note.contains("solo Riven"));
 }
 
 #[test]
@@ -191,7 +248,7 @@ fn rank_strun_wraith_full_smoke() {
     state.reload = true;
     state.cond = true;
     let progress = |_p| {};
-    let report = rank_riven_stats(cat, &state, &progress, &|| false)
+    let report = rank_riven_stats(cat, &state, RankingMode::WithBuild, &progress, &|| false)
         .expect("ranking ok")
         .expect("ranking not cancelled");
     assert_eq!(report.weapon_name, "Strun Wraith");

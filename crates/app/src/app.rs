@@ -568,6 +568,7 @@ impl WarframeApp {
             ctx.request_repaint();
             return;
         };
+        let mode = self.ranking.form.mode;
         let state = match self.ranking.form.to_ranking_state(cat) {
             Ok((_, st)) => st,
             Err(e) => {
@@ -594,7 +595,7 @@ impl WarframeApp {
         let ctx_worker = ctx.clone();
         let job = move || {
             let cancelled = move || cancel_worker.load(Ordering::Relaxed);
-            rank_riven_stats(cat, &state, &on_progress, &cancelled)
+            rank_riven_stats(cat, &state, mode, &on_progress, &cancelled)
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {

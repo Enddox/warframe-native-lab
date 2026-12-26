@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
-use warframe_core::riven_ranking::{RankingProgress, RivenRankingReport};
+use warframe_core::riven_ranking::{RankingMode, RankingProgress, RivenRankingReport};
 use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::combat::{FightSimResult, fight_sim};
 use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
@@ -925,6 +925,7 @@ impl RivenPageState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RankingForm {
+    pub mode: RankingMode,
     pub weapon_slot: Slot,
     pub weapon_name: String,
     pub attack_index: usize,
@@ -941,6 +942,7 @@ pub struct RankingForm {
 impl Default for RankingForm {
     fn default() -> Self {
         Self {
+            mode: RankingMode::WithBuild,
             weapon_slot: Slot::Primary,
             weapon_name: "Strun Wraith".to_owned(),
             attack_index: 0,
@@ -1182,12 +1184,16 @@ mod tests {
         assert_eq!(rk.level, 100.0);
         assert_eq!(rk.enemy_preset, "Lancer");
         assert!(rk.cond && rk.reload);
+        assert_eq!(rk.mode, RankingMode::WithBuild);
     }
 
     #[test]
     fn ranking_form_maps_weapon_enemy_and_scenario() {
         let cat = catalog().expect("catalog");
         let mut f = RankingForm::default();
+        assert_eq!(f.mode, RankingMode::WithBuild);
+        f.mode = RankingMode::RivenOnly;
+        assert_eq!(f.mode.label(), "Solo Riven (sin otros mods)");
         f.ensure_weapon(cat);
         let (w, st) = f.to_ranking_state(cat).unwrap();
         assert_eq!(w.name, "Strun Wraith");
