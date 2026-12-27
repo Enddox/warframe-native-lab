@@ -13,6 +13,18 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.3.2",
+        date: "27 dic 2026",
+        title: "Versión 1.3.2 — Armas robóticas y script de actualización desde la wiki",
+        body: &[
+            "Nuevo script scripts/update_weapons.py: descarga las tablas de armas (Primary, Secondary, Melee y Robotic) desde Module:Weapons/csv de la WARFRAME Wiki y actualiza assets/data/*_weapons.json. Normaliza el esquema nuevo de la wiki (ForcedProcsPlainText → ForcedProcs y URL Wiki derivada), muestra el diff por fila y admite --slot, --dry-run y --check.",
+            "Nuevo slot Robotic con 21 armas de centinela/compáñero (30 modos de ataque): Verglas, Verglas Prime, Sweeper Prime, Cryotra, Artax, Helstrum, Deconstructor Prime, Deth Machine Rifle Prime, entre otras. Usan la familia de mods de su clase (Rifle, Shotgun, Pistola o melee para Deconstructor), cargador de batería (sin reserva de munición) y no reciben arcanos de arma. Disponibles en Armas (pestaña Robotic), Build, Comparador de Rivens y Ranking Riven, con Riven de la clase correspondiente.",
+            "Tablas de armas actualizadas al 27-dic-2026: 644 armas en total (202 primarias, 157 secundarias, 264 melee y 21 robóticas), con los últimos cambios de la wiki en ForcedProcs, triggers, precisión, daño/rango de algunas melee y recarga/DPS de algunas secundarias.",
+            "No se incluyen las melee de Hound (Akaten, Batoten, Lacerten), Arch-Gun/Archmelee, Amps ni Railjack porque la app no tiene sus familias de mods.",
+            "65 tests de core + 1 doctest + 16 unitarios de app + 12 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.3.1",
         date: "27 dic 2026",
         title: "Versión 1.3.1 — Galvanic Reload (EVO3 Incarnon) modelada",

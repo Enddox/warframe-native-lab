@@ -32,7 +32,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 badge(ui, "Rust nativo", GREEN);
                 badge(ui, "Rayon", GOLD);
                 badge(ui, "Datos armas 27-dic-2026", MUTED);
-                badge(ui, "v1.3.1 · Galvanic Reload modelada", GREEN);
+                badge(ui, "v1.3.2 · Armas robóticas + script wiki", GREEN);
             });
             ui.add_space(14.0);
 
