@@ -13,6 +13,16 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.3.1",
+        date: "27 dic 2026",
+        title: "Versión 1.3.1 — Galvanic Reload (EVO3 Incarnon) modelada",
+        body: &[
+            "Galvanic Reload, la mejora EVO3 de Incarnon Genesis de las cuatro variantes Strun, ya se modela en la forma Normal: 40 % de probabilidad por disparo de restaurar 1 bala en el cargador desde el pool si el objetivo ya está afectado por Electricity (una sola tirada por disparo, sin importar perdigones ni multishot).",
+            "El motor analítico itera el ciclo de recarga a punto fijo (más balas → menos recargas → más cadencia → más procs de Electricity → más restauración) y fightSim realiza la tirada real con RNG; sin una fuente propia de Electricity no hace nada y no afecta a la forma Incarnon.",
+            "61 tests de core + 1 doctest + 16 unitarios de app + 11 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.3.0",
         date: "27 dic 2026",
         title: "Versión 1.3 — Seis objetivos: perdigón (stacks y frío) y TTK directo",
