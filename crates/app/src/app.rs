@@ -686,7 +686,7 @@ impl WarframeApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        egui::RichText::new("Datos wiki: 21-dic-2026 · cálculo local")
+                        egui::RichText::new("Datos armas: 27-dic-2026 · cálculo local")
                             .size(11.0)
                             .color(crate::theme::MUTED),
                     );

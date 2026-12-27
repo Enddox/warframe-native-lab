@@ -4,7 +4,7 @@ Este documento describe el motor de la app nativa Rust. La webapp `warframe-auto
 
 ## 1. Datos y catálogo
 
-Los JSON de `assets/data/` son el snapshot verificado del 21-dic-2026 y se embeben en el binario:
+Los JSON de `assets/data/` se embeben en el binario (armas actualizadas desde la wiki el 27-dic-2026 con `scripts/update_weapons.py`; resto snapshot verificado del 21-dic-2026):
 
 - 623 armas: 202 primarias, 157 secundarias y 264 melee.
 - 409 mods: 109 rifle, 91 escopeta, 103 pistola y 106 melee.
@@ -98,7 +98,7 @@ El ranking usa el objetivo elegido: `dps` puntúa con la tasa/TTK analítica de 
 - **Armadura**: tope global 2700 (90 % de reducción) más campo opcional de tope por unidad; las stats base son las que introduce el usuario, no las de una unidad concreta.
 - **Rivens**: el formulario de Build y del comparador admite las 36 estadísticas de Riven (32 normales y las empalmadas, con elemento básico/combinado y facción). `riven_stats.rs` guarda los metadatos y rangos por clase de arma de la wiki (revisión 19-dic-2026; todos los Rivens a 1.20×) y marca los límites absolutos de cada stat (signos y disponibilidad por clase). Los valores fuera de rango son **avisos no bloqueantes** (`RivenIssue.blocking = false`): se muestran en ámbar y se aplican tal cual al motor, ya que los rangos de la wiki pueden no cubrir todos los rolls reales; solo bloquean la falta de selector de elemento/facción, los valores no finitos o una stat no disponible para la clase. Se conectan al motor Daño, crítico, estado, multishot, cadencia, cargador, recarga, duración de estado, daño físico, elemento (básico o combinado), facción (`fac`, `fdmg`), Daño de estado (`sdmg`), Daño a puntos débiles (`wpd`) y Prob. crítica en puntos débiles (`wpcc`). El resto de atributos (munición máxima, velocidad de proyectil, punch through, zoom, retroceso, recarga guardado, ammo efficiency y los de melee de Heavy Attack/Slide/Slam/combo) se guardan y validan pero no intervienen en el DPS de un objetivo; la UI los marca en gris. No se valida la forma exacta de tirada (+3-1/+2-1/+3-0/+2-0) ni el máximo de un atributo empalmado. El comparador no expone bono Progenitor, mods forzados, Auto arcanos ni Exilus, igual que la web.
 - **Objetivo único**: «Fastest kill» (menor tiempo de muerte contando todos los estados); no hay objetivos separados de crítico o estado.
-- **Datos**: snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualiza desde la red.
+- **Datos**: las tablas de armas se actualizan desde la wiki con `scripts/update_weapons.py` (CSV de `Module:Weapons/csv` vía Action API; normaliza `ForcedProcsPlainText` → `ForcedProcs` y deriva `Wiki`); el resto de datos es un snapshot del 21-dic-2026 copiado de la webapp verificada.
 
 ## 5. Motor antiguo
 

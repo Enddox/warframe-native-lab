@@ -73,6 +73,10 @@ cargo clippy --workspace --all-targets
 # Binario release
 cargo build --release -p warframe-native
 # Windows: target/release/warframe-native.exe
+
+# Actualizar las tablas de armas desde la WARFRAME Wiki (requiere: pip install requests)
+python scripts/update_weapons.py
+python scripts/update_weapons.py --slot Primary --dry-run
 ```
 
 ## Arquitectura
@@ -80,8 +84,10 @@ cargo build --release -p warframe-native
 ```text
 warframe-autobuild-rs/
 ├── assets/
-│   ├── data/                  # JSON verificado copiado de la webapp (21-dic-2026)
+│   ├── data/                  # JSON embebido (armas actualizadas desde la wiki; resto snapshot webapp 21-dic-2026)
 │   └── fixtures/              # engine-parity.json de la webapp
+├── scripts/
+│   └── update_weapons.py      # descarga Primary/Secondary/Melee de la wiki y actualiza assets/data/*_weapons.json
 ├── crates/
 │   ├── core/                  # warframe-core: sin dependencias de UI
 │   │   ├── src/web_engine/    # PORT EXACTO de los motores web
@@ -154,7 +160,7 @@ Son los mismos que los de la webapp (ver [`docs/model.md`](docs/model.md) para e
 - **Rivens**: los valores fuera de los rangos de la wiki se muestran como **aviso** (no bloquean Build ni Comparador; el valor se aplica tal cual, porque los rangos publicados pueden no cubrir todos los rolls reales). Solo bloquean la falta de selector de elemento/facción o una stat inexistente para la clase. Los atributos no modelados (utilidad, combo/Heavy Attack/Slam, etc.) se guardan y validan, pero no afectan al DPS; `status_damage`, `weak_point_damage` y `weak_point_crit` sí están conectados al motor exacto.
 - **Ranking Riven**: con TTK puntúa con la tasa/TTK analítica del optimizador exacto (el propio optimizador elige los 8 mods con su cribado y carrera Monte Carlo interna), sin `fightSim`/IC extra por candidato; con objetivos de disparo puntúa con el daño directo efectivo del disparo (son casi instantáneos en Solo Riven y mucho más rápidos en con build). Evalúa por separado todas las stats positivas modeladas y las combinaciones legales de 2 y 3 positivos del pool de mejores stats (no todas las combinaciones de todas las stats); los negativos modelados se calculan con la mejor tirada y el peor roll (en modo con build se re-optimizan los otros 7 mods en ambas; en modo Solo Riven el Riven es el único mod); los no modelados se listan aparte con impacto 0. Un negativo con 0 % de pérdida puede deberse a que la stat no entre en la métrica (cadencia/recarga/cargador/estado con objetivos de disparo), a que la build óptima use un mod que bloquea esa stat (p. ej. Semi-Shotgun Cannonade bloquea cadencia en TTK), a que la stat no intervenga o a que no afecte al objetivo; las notas lo indican. Depende del arma, ataque, enemigo, escenario y objetivo elegidos y no es una tasación de mercado.
 - **Objetivos de disparo**: miden daño directo de un disparo (sin DoT ni ticks de Blast, sin cadencia/recarga/munición). «Stacks completos» asume el estado estacionario del modelo analítico (todos los estados del objetivo y bonos condicionales al máximo, incluidos stacks máximos de arcanos de kills); «Primer disparo en frío» quita los bonos condicionales de mods y arcanos por stacks y asume objetivo sin estados. El DPS/TTK, la simulación de pelea y los marginales `% DPS` de la página Build siguen midiendo TTK aunque el objetivo del optimizador sea de disparo (se indican como referencia). El comparador de Rivens usa TTK.
-- Los datos son un snapshot del 21-dic-2026 copiado de la webapp verificada; no se actualizan desde la red.
+- Las tablas de **armas** (`primary_weapons.json`, `secondary_weapons.json`, `melee_weapons.json`) se actualizan con `python scripts/update_weapons.py` (descarga el CSV de la wiki, normaliza el esquema y muestra el diff; `--dry-run` / `--check` disponibles). El resto de datos (mods, arcanos, enemigos, Incarnon, Rivens) es un snapshot del 21-dic-2026 copiado de la webapp verificada. Tras actualizar, recompila: los JSON van embebidos con `include_str!`.
 
 La app es una herramienta de estimación basada en la wiki, no un simulador frame-perfect del juego.
 
