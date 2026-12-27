@@ -184,6 +184,7 @@ fn weapons_catalog_filter_detail_advanced_and_use_in_build() {
     assert_role_label(&h, Role::Button, "Primary  202");
     assert_role_label(&h, Role::Button, "Secondary  157");
     assert_role_label(&h, Role::Button, "Melee  264");
+    assert_role_label(&h, Role::Button, "Robotic  21");
     assert_label(&h, "Mostrando 202 de 202 armas primarias.");
 
     // Search "Soma Prime" -> single row.
@@ -225,6 +226,34 @@ fn weapons_catalog_filter_detail_advanced_and_use_in_build() {
         .expect("Soma Prime in catalog")
         .main_idx;
     assert_eq!(app.build.form.attack_index, expected_idx);
+}
+
+#[test]
+fn robotic_catalog_finds_verglas_prime_and_opens_build() {
+    let mut h = page_harness(Page::Weapons);
+
+    click_role_label(&mut h, Role::Button, "Robotic  21");
+    assert_eq!(h.state().weapons.slot, Slot::Robotic);
+    assert_label(&h, "Mostrando 21 de 21 armas robóticas.");
+
+    type_into_only_text_input(&mut h, "Verglas Prime");
+    assert_label(&h, "Mostrando 1 de 21 armas robóticas.");
+    assert_role_label(&h, Role::Button, "Verglas Prime");
+
+    click_role_label(&mut h, Role::Button, "Verglas Prime");
+    assert_eq!(
+        h.state().weapons.selected,
+        Some((Slot::Robotic, "Verglas Prime".to_owned()))
+    );
+    assert!(has_role_label(&h, Role::Button, "Build mods"));
+    assert!(has_role_label(&h, Role::Button, "Comparar Rivens"));
+
+    // Row "Build" button (the header tab "Build" is the first button with that label).
+    click_button_nth(&mut h, "Build", 1);
+    let app = h.state();
+    assert_eq!(app.page, Page::Build);
+    assert_eq!(app.build.form.weapon_slot, Slot::Robotic);
+    assert_eq!(app.build.form.weapon_name, "Verglas Prime");
 }
 
 #[test]

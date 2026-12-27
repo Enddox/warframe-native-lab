@@ -6,12 +6,14 @@ Este documento describe el motor de la app nativa Rust. La webapp `warframe-auto
 
 Los JSON de `assets/data/` se embeben en el binario (armas actualizadas desde la wiki el 27-dic-2026 con `scripts/update_weapons.py`; resto snapshot verificado del 21-dic-2026):
 
-- 623 armas: 202 primarias, 157 secundarias y 264 melee.
+- 644 armas: 202 primarias, 157 secundarias, 264 melee y 21 robóticas de centinela/compáñero (slot `Robotic`).
 - 409 mods: 109 rifle, 91 escopeta, 103 pistola y 106 melee.
 - 51 arcanos de arma, 17 presets de enemigo y 14 facciones.
 - Incarnon Genesis EVO2–EVO4 de Strun, Mk1-Strun, Strun Wraith y Strun Prime.
 
 `web_engine::WebCatalog` agrupa las filas de ataque por arma exactamente como `src/lib/catalog.ts` (ataque principal = «Normal Attack», clase limpia, flags Incarnon, wiki). `web_engine::calc_entry` reproduce `calc()`: daño total, crítico esperado, estado, multishot, procs/disparo, DPS de ráfaga/sostenido/estallido, DPS esperado, bono crítico, daño de cargador y de por vida. La tabla y el detalle de Armas de la app nativa consumen estos datos exactos.
+
+Las **armas robóticas** (`robotic_weapons.json`, slot `Robotic`) son una ampliación nativa sobre la webapp: la wiki las sirve en la partición `companion` con `_csvGunComparisonTable('Robotic')`. Se modelan como armas a distancia con la familia de mods de su clase (`family_for`: Rifle/Sniper → rifle, Shotgun → shotgun, Pistol → pistol, Glaive → melee para Deconstructor), `AmmoType None` → cargador de batería sin reserva de munición, sin bono `primary` de Vigilante y sin arcanos de arma; `RivenClass::from_weapon` las asigna a Rifle/Shotgun/Pistol/Melee según su clase. El catálogo legado (`DataStore`) expone además `Slot::Robotic` y `DataStore::robotic`.
 
 `web_engine::enemy` reproduce el escalado de salud, escudo, armadura y Overguard de la wiki (Eximus, Steel Path, tope global de armadura 2700, tope opcional por unidad, shield gate/regeneración opcional).
 
@@ -85,12 +87,14 @@ El ranking usa el objetivo elegido: `dps` puntúa con la tasa/TTK analítica de 
 - `tests/riven_stats.rs`: 8 pruebas de las 36 estadísticas de Riven, rangos por clase, límites, signo de Retroceso, porcentaje de Facción, selectores, mapeo al motor y avisos no bloqueantes para valores fuera de rango; más 2 tests unitarios en `riven_stats.rs`.
 - `tests/riven_ranking.rs`: pruebas de rangos por forma, cancelación, ranking completo en modo Solo Riven y smoke completo en modo Con build (ignorado por lento, se ejecuta en release) del ranking de Strun Wraith.
 - `tests/shot_goals.rs`: 5 pruebas de los objetivos de disparo, perdigón y TTK directo (claves/etiquetas, stacks completos vs primer disparo en frío en Argon Scope/Galvanized Chamber/Critical Delay, daño por perdigón con y sin frío independiente del multishot, TTK directo sin DoTs con Hunter Munitions, y optimizador por objetivo con biblioteca reducida + consistencia `score_for_goal`/`evaluate_build`/`evaluate_shot`).
+- `tests/robotic_weapons.rs`: 4 pruebas de las armas Robotic (21 armas, familia de mods y clase de Riven por clase, Verglas Prime como Rifle de batería con optimizador, y evaluación de todas las armas y modos de ataque).
 - `examples/web_engine_audit.rs`: auditoría de los 5 casos del fixture con el motor exacto.
 - Pruebas adicionales compararon 24 escenarios extra contra el motor TypeScript real (arcanos, Galvanized, Chipflip, melee, escudos, haces) sin divergencias.
 
 ## 4. Límites reales (los mismos que la webapp)
 
 - **Un objetivo**: no se modela daño en área a otros enemigos, encadenamiento de haces, habilidades enemigas, punch-through, recogida de munición ni la munición máxima como recurso.
+- **Armas robóticas**: solo las 21 armas con slot `Robotic` de la wiki; no se incluyen las melee de Hound (Akaten, Batoten, Lacerten), Arch-Gun/Archmelee, Amps ni Railjack (sin familia de mods en la app). El cargador se trata como batería y no reciben arcanos de arma.
 - **Armas continuas**: se modelan rampa, decaimiento, munición por tick, Multishot fusionado, Microwave de Nukor/Kuva Nukor y perfiles por arma; no el encadenamiento ni el comportamiento especial de carga de Onos Incarnon.
 - **Incarnon Genesis**: solo las cuatro variantes Strun tienen datos EVO2–EVO4; no se modela la carga/transformación, el cargador separado de Incarnon ni EVO2 en la fila AoE. El resto de armas Incarnon no tiene evoluciones. **Galvanic Reload (EVO3)** se modela en la forma normal: cada disparo tiene `0.4 × P(Electricity activo en el objetivo)` de restaurar 1 bala en el cargador (una sola tirada por disparo; el analítico itera el ciclo de recarga a punto fijo y `fightSim` hace la tirada real con RNG). Sin fuente de Electricity propia no hace nada y no afecta a la forma Incarnon. Swift Deliverance y el punch through de Tenno Targeting no se modelan.
 - **Mods y arcanos**: los marcados `modeled:false` en los datos (Exilus/utilidad y cinco arcanos: Primary Debilitate, Primary Compression, Primary Darkshot, Secondary Outburst y Secondary Surge) se listan con su motivo pero no puntúan. Los condicionales se cuentan activos o a pilas completas con «Contar mods condicionales». Los condicionales de arcanos tienen controles propios en la ranura del arcano.
@@ -98,7 +102,7 @@ El ranking usa el objetivo elegido: `dps` puntúa con la tasa/TTK analítica de 
 - **Armadura**: tope global 2700 (90 % de reducción) más campo opcional de tope por unidad; las stats base son las que introduce el usuario, no las de una unidad concreta.
 - **Rivens**: el formulario de Build y del comparador admite las 36 estadísticas de Riven (32 normales y las empalmadas, con elemento básico/combinado y facción). `riven_stats.rs` guarda los metadatos y rangos por clase de arma de la wiki (revisión 19-dic-2026; todos los Rivens a 1.20×) y marca los límites absolutos de cada stat (signos y disponibilidad por clase). Los valores fuera de rango son **avisos no bloqueantes** (`RivenIssue.blocking = false`): se muestran en ámbar y se aplican tal cual al motor, ya que los rangos de la wiki pueden no cubrir todos los rolls reales; solo bloquean la falta de selector de elemento/facción, los valores no finitos o una stat no disponible para la clase. Se conectan al motor Daño, crítico, estado, multishot, cadencia, cargador, recarga, duración de estado, daño físico, elemento (básico o combinado), facción (`fac`, `fdmg`), Daño de estado (`sdmg`), Daño a puntos débiles (`wpd`) y Prob. crítica en puntos débiles (`wpcc`). El resto de atributos (munición máxima, velocidad de proyectil, punch through, zoom, retroceso, recarga guardado, ammo efficiency y los de melee de Heavy Attack/Slide/Slam/combo) se guardan y validan pero no intervienen en el DPS de un objetivo; la UI los marca en gris. No se valida la forma exacta de tirada (+3-1/+2-1/+3-0/+2-0) ni el máximo de un atributo empalmado. El comparador no expone bono Progenitor, mods forzados, Auto arcanos ni Exilus, igual que la web.
 - **Objetivo único**: «Fastest kill» (menor tiempo de muerte contando todos los estados); no hay objetivos separados de crítico o estado.
-- **Datos**: las tablas de armas se actualizan desde la wiki con `scripts/update_weapons.py` (CSV de `Module:Weapons/csv` vía Action API; normaliza `ForcedProcsPlainText` → `ForcedProcs` y deriva `Wiki`); el resto de datos es un snapshot del 21-dic-2026 copiado de la webapp verificada.
+- **Datos**: las tablas de armas (`primary`, `secondary`, `melee` y `robotic`) se actualizan desde la wiki con `scripts/update_weapons.py` (CSV de `Module:Weapons/csv` vía Action API; `_csvGunComparisonTable('Robotic')` lee la partición `companion`; normaliza `ForcedProcsPlainText` → `ForcedProcs` y deriva `Wiki`); el resto de datos es un snapshot del 21-dic-2026 copiado de la webapp verificada.
 
 ## 5. Motor antiguo
 

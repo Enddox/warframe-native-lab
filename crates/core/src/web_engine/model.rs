@@ -472,7 +472,7 @@ impl WebCatalog {
                 return Some(w);
             }
         }
-        for s in ["Primary", "Secondary", "Melee"] {
+        for s in ["Primary", "Secondary", "Melee", "Robotic"] {
             if let Some(w) = self.weapon(s, name) {
                 return Some(w);
             }
@@ -822,15 +822,25 @@ pub fn riven_mod(rv: &RivenState) -> Option<Value> {
 /* ---------- families / mods / arcane helpers ---------- */
 
 pub fn family_for(w: &WebWeapon) -> String {
-    if w.slot == "Melee" {
-        "melee".to_string()
+    let fam = if w.slot == "Melee" {
+        "melee"
     } else if w.slot == "Secondary" {
-        "pistol".to_string()
+        "pistol"
+    } else if w.slot == "Robotic" {
+        // Companion weapons use the mod family of their weapon class: sentinel guns use
+        // Rifle/Shotgun/Pistol mods and Deconstructor uses melee (thrown melee) mods.
+        match w.cls.as_str() {
+            "Shotgun" => "shotgun",
+            "Pistol" => "pistol",
+            "Glaive" | "Hound" => "melee",
+            _ => "rifle",
+        }
     } else if w.cls == "Shotgun" {
-        "shotgun".to_string()
+        "shotgun"
     } else {
-        "rifle".to_string()
-    }
+        "rifle"
+    };
+    fam.to_string()
 }
 
 fn mod_on_weapon(x: &Value, w: &WebWeapon) -> bool {

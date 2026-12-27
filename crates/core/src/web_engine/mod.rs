@@ -65,6 +65,10 @@ const MELEE_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/data/melee_weapons.json"
 ));
+const ROBOTIC_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/robotic_weapons.json"
+));
 const MODS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/data/mods.json"
@@ -237,6 +241,7 @@ pub struct WebCatalog {
     pub primary: Value,
     pub secondary: Value,
     pub melee: Value,
+    pub robotic: Value,
     pub mods: Value,
     pub arcanes: Value,
     pub enemies: Value,
@@ -252,6 +257,7 @@ impl WebCatalog {
             primary: parse(PRIMARY_JSON, "primary_weapons.json")?,
             secondary: parse(SECONDARY_JSON, "secondary_weapons.json")?,
             melee: parse(MELEE_JSON, "melee_weapons.json")?,
+            robotic: parse(ROBOTIC_JSON, "robotic_weapons.json")?,
             mods: parse(MODS_JSON, "mods.json")?,
             arcanes: parse(ARCANES_JSON, "arcanes.json")?,
             enemies: parse(ENEMIES_JSON, "enemies.json")?,
@@ -259,7 +265,7 @@ impl WebCatalog {
         })
     }
 
-    /// Raw weapon rows for a slot (`Primary`, `Secondary`, `Melee`).
+    /// Raw weapon rows for a slot (`Primary`, `Secondary`, `Melee`, `Robotic`).
     pub fn weapon_rows(&self, slot: &str) -> Option<&Vec<Value>> {
         self.dataset(slot)?.get("weapons")?.as_array()
     }
@@ -330,6 +336,7 @@ impl WebCatalog {
             "Primary" => Some(&self.primary),
             "Secondary" => Some(&self.secondary),
             "Melee" => Some(&self.melee),
+            "Robotic" => Some(&self.robotic),
             _ => None,
         }
     }

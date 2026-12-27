@@ -19,6 +19,10 @@ const MELEE_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/data/melee_weapons.json"
 ));
+const ROBOTIC_JSON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/data/robotic_weapons.json"
+));
 const MODS_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/data/mods.json"
@@ -275,6 +279,7 @@ impl DataStore {
         let primary = build_weapons(PRIMARY_JSON, Slot::Primary)?;
         let secondary = build_weapons(SECONDARY_JSON, Slot::Secondary)?;
         let melee = build_weapons(MELEE_JSON, Slot::Melee)?;
+        let robotic = build_weapons(ROBOTIC_JSON, Slot::Robotic)?;
         let mods = build_mods(MODS_JSON)?;
         let arcanes = build_arcanes(ARCANES_JSON)?;
         let (factions, enemies) = build_factions(ENEMIES_JSON)?;
@@ -298,6 +303,7 @@ impl DataStore {
             primary,
             secondary,
             melee,
+            robotic,
             mods,
             arcanes,
             factions,
@@ -313,6 +319,7 @@ impl DataStore {
             primary: Vec::new(),
             secondary: Vec::new(),
             melee: Vec::new(),
+            robotic: Vec::new(),
             mods: ModsData {
                 families: Vec::new(),
                 all: Vec::new(),

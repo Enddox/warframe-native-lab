@@ -38,11 +38,12 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
 
             // Lay the tiles out in rows that fit the available width (a wrapped row of `Frame`s
             // is clipped instead of wrapped by egui when the window is narrow).
-            let tiles: [(&str, String, egui::Color32); 8] = [
-                ("Armas", format!("{}", data.primary.len() + data.secondary.len() + data.melee.len()), GOLD),
+            let tiles: [(&str, String, egui::Color32); 9] = [
+                ("Armas", format!("{}", data.primary.len() + data.secondary.len() + data.melee.len() + data.robotic.len()), GOLD),
                 ("Primarias", format!("{}", data.primary.len()), CYAN),
                 ("Secundarias", format!("{}", data.secondary.len()), CYAN),
                 ("Melee", format!("{}", data.melee.len()), CYAN),
+                ("Robóticas", format!("{}", data.robotic.len()), CYAN),
                 ("Mods", format!("{}", data.mods.all.len()), GREEN),
                 ("Arcanos", format!("{}", data.arcanes.len()), GREEN),
                 ("Facciones", format!("{}", data.factions.len()), GOLD),
@@ -68,8 +69,9 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     ui.label(RichText::new("Catálogo de armas").size(17.0).strong().color(CYAN));
                     ui.label(
                         RichText::new(
-                            "623 armas con estadísticas, modos de ataque, ordenación, filtros, \
-                             enlaces wiki y acceso directo a Build o Riven compare.",
+                            "644 armas (incluidas las 21 robóticas de centinela/compáñero) con estadísticas, \
+                             modos de ataque, ordenación, filtros, enlaces wiki y acceso directo a Build o \
+                             Riven compare.",
                         )
                         .color(MUTED),
                     );

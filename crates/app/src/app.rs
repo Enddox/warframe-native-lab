@@ -675,7 +675,8 @@ impl WarframeApp {
                             "{} armas · {} mods · {} arcanos · {} enemigos · motor exacto Rust nativo",
                             self.data.primary.len()
                                 + self.data.secondary.len()
-                                + self.data.melee.len(),
+                                + self.data.melee.len()
+                                + self.data.robotic.len(),
                             self.data.mods.all.len(),
                             self.data.arcanes.len(),
                             self.data.enemies.len()

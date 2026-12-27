@@ -316,6 +316,7 @@ struct WeaponCache {
     primary: SlotCache,
     secondary: SlotCache,
     melee: SlotCache,
+    robotic: SlotCache,
 }
 
 impl WeaponCache {
@@ -324,6 +325,7 @@ impl WeaponCache {
             Slot::Primary => &self.primary,
             Slot::Secondary => &self.secondary,
             Slot::Melee => &self.melee,
+            Slot::Robotic => &self.robotic,
         }
     }
 }
@@ -380,6 +382,7 @@ fn build_cache() -> WeaponCache {
             primary: build_slot(cat, Slot::Primary),
             secondary: build_slot(cat, Slot::Secondary),
             melee: build_slot(cat, Slot::Melee),
+            robotic: build_slot(cat, Slot::Robotic),
         },
         Err(_) => WeaponCache::default(),
     }
@@ -414,6 +417,7 @@ fn slot_from_label(label: &str) -> Slot {
     match label {
         "Secondary" => Slot::Secondary,
         "Melee" => Slot::Melee,
+        "Robotic" => Slot::Robotic,
         _ => Slot::Primary,
     }
 }
@@ -1571,6 +1575,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 Slot::Primary => "primarias",
                 Slot::Secondary => "secundarias",
                 Slot::Melee => "melee",
+                Slot::Robotic => "robóticas",
             };
             let suffix = if st.incarnon_only {
                 " (solo Incarnon)"
@@ -1870,6 +1875,7 @@ mod tests {
         assert_eq!(cache().slot(Slot::Primary).rows.len(), 202);
         assert_eq!(cache().slot(Slot::Secondary).rows.len(), 157);
         assert_eq!(cache().slot(Slot::Melee).rows.len(), 264);
+        assert_eq!(cache().slot(Slot::Robotic).rows.len(), 21);
 
         // Each slot is pre-sorted by name (case-insensitive, stable).
         for slot in Slot::all() {
@@ -1931,6 +1937,17 @@ mod tests {
         assert!(!skana_prime.w.incarnon);
         assert_eq!(skana_prime.w.entries.len(), 3);
         assert_eq!(attack_label(skana_prime.w.main_entry()), "Normal Attack");
+
+        // Robotic (sentinel/companion) weapons: Verglas Prime is a battery Rifle weapon.
+        let verglas = find_row(Slot::Robotic, "Verglas Prime");
+        assert_eq!(verglas.w.slot, "Robotic");
+        assert_eq!(verglas.w.cls, "Rifle");
+        assert!(verglas.w.wiki.contains("Verglas_Prime"));
+        assert_eq!(
+            warframe_core::web_engine::model::family_for(&verglas.w),
+            "rifle"
+        );
+        assert_eq!(slot_from_label("Robotic"), Slot::Robotic);
     }
 
     #[test]
@@ -2074,6 +2091,7 @@ mod tests {
             col_ids(Slot::Secondary, false),
             col_ids(Slot::Primary, false)
         );
+        assert_eq!(col_ids(Slot::Robotic, false), col_ids(Slot::Primary, false));
         assert_eq!(
             col_ids(Slot::Melee, false),
             vec![
@@ -2132,6 +2150,7 @@ mod tests {
         assert_eq!(column_label(rate, Slot::Primary), "Cadencia");
         assert_eq!(column_label(rate, Slot::Secondary), "Cadencia");
         assert_eq!(column_label(rate, Slot::Melee), "Velocidad de ataque");
+        assert_eq!(column_label(rate, Slot::Robotic), "Cadencia");
 
         // Sort validation: hidden columns fall back to name/asc.
         assert_eq!(

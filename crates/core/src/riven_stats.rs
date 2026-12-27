@@ -42,9 +42,10 @@ impl RivenClass {
     /// Wiki Riven class for a catalog weapon. Bows, snipers and other non-shotgun primaries use the
     /// Rifle table; Kitguns use Pistol and Zaws use Melee.
     pub fn from_weapon(w: &WebWeapon) -> Self {
-        if w.slot == "Melee" {
+        let robotic = w.slot == "Robotic";
+        if w.slot == "Melee" || (robotic && matches!(w.cls.as_str(), "Glaive" | "Hound")) {
             Self::Melee
-        } else if w.slot == "Secondary" {
+        } else if w.slot == "Secondary" || (robotic && w.cls == "Pistol") {
             Self::Pistol
         } else if w.cls == "Shotgun" {
             Self::Shotgun

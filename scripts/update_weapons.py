@@ -3,12 +3,19 @@
 Actualiza las tablas de armas de la app nativa Rust (Warframe Native Lab) desde la
 WARFRAME Wiki.
 
-Descarga el CSV de comparacion de armas (Primary, Secondary y Melee) mediante la
-Action API (Scribunto) y escribe los JSON embebidos en `assets/data/`:
+Descarga el CSV de comparacion de armas (Primary, Secondary, Melee y Robotic) mediante
+la Action API (Scribunto) y escribe los JSON embebidos en `assets/data/`:
 
     assets/data/primary_weapons.json
     assets/data/secondary_weapons.json
     assets/data/melee_weapons.json
+    assets/data/robotic_weapons.json
+
+`Robotic` es el slot que usa la wiki para las armas de centinela/companero
+(Verglas Prime, Sweeper Prime, Cryotra, Artax, Deconstructor...). El modulo
+`Module:Weapons/csv` las sirve con `_csvGunComparisonTable('Robotic')`, que lee la
+particion `Module:Weapons/data/companion`. Los campos se normalizan al mismo esquema
+que el resto de tablas.
 
 El esquema coincide con el que consume `warframe-core` (`source`, `api`, `dataset`,
 `downloaded_at_utc`, `count`, `weapons`) y se guarda minificado (una sola linea),
@@ -18,8 +25,8 @@ Requisito:
     python -m pip install requests
 
 Uso (desde cualquier carpeta):
-    python scripts/update_weapons.py                 # actualiza las tres tablas
-    python scripts/update_weapons.py --slot Primary  # solo una
+    python scripts/update_weapons.py                 # actualiza todas las tablas
+    python scripts/update_weapons.py --slot Robotic  # solo una
     python scripts/update_weapons.py --dry-run       # descarga y muestra el diff sin escribir
     python scripts/update_weapons.py --check         # sale con codigo 1 si hay cambios
 
@@ -64,6 +71,11 @@ SLOTS = {
         "file": "melee_weapons.json",
         "dataset": "Melee Weapon Comparison",
         "question": "= require('Module:Weapons/csv')._csvMeleeComparisonTable()",
+    },
+    "Robotic": {
+        "file": "robotic_weapons.json",
+        "dataset": "Robotic Weapon Comparison",
+        "question": "= require('Module:Weapons/csv')._csvGunComparisonTable('Robotic')",
     },
 }
 
@@ -276,7 +288,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--slot",
-        choices=["Primary", "Secondary", "Melee", "all"],
+        choices=[*SLOTS, "all"],
         default="all",
         help="Tabla a actualizar (por defecto: all).",
     )

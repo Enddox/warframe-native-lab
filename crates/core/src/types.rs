@@ -87,6 +87,7 @@ pub enum Slot {
     Primary,
     Secondary,
     Melee,
+    Robotic,
 }
 
 impl Slot {
@@ -95,11 +96,12 @@ impl Slot {
             Self::Primary => "Primary",
             Self::Secondary => "Secondary",
             Self::Melee => "Melee",
+            Self::Robotic => "Robotic",
         }
     }
 
-    pub fn all() -> [Slot; 3] {
-        [Slot::Primary, Slot::Secondary, Slot::Melee]
+    pub fn all() -> [Slot; 4] {
+        [Slot::Primary, Slot::Secondary, Slot::Melee, Slot::Robotic]
     }
 
     pub fn dataset_key(self) -> &'static str {
@@ -107,12 +109,13 @@ impl Slot {
             Self::Primary => "primary_weapons",
             Self::Secondary => "secondary_weapons",
             Self::Melee => "melee_weapons",
+            Self::Robotic => "robotic_weapons",
         }
     }
 
     pub fn mod_family_key(self) -> &'static str {
         match self {
-            Self::Primary => "rifle",
+            Self::Primary | Self::Robotic => "rifle",
             Self::Secondary => "pistol",
             Self::Melee => "melee",
         }
@@ -524,6 +527,7 @@ pub struct DataStore {
     pub primary: Vec<Weapon>,
     pub secondary: Vec<Weapon>,
     pub melee: Vec<Weapon>,
+    pub robotic: Vec<Weapon>,
     pub mods: ModsData,
     pub arcanes: Vec<Arcane>,
     pub factions: Vec<Faction>,
@@ -539,6 +543,7 @@ impl DataStore {
             Slot::Primary => &self.primary,
             Slot::Secondary => &self.secondary,
             Slot::Melee => &self.melee,
+            Slot::Robotic => &self.robotic,
         }
     }
 
@@ -565,6 +570,12 @@ impl DataStore {
             Slot::Primary => "rifle",
             Slot::Secondary => "pistol",
             Slot::Melee => "melee",
+            Slot::Robotic => match weapon.class.as_str() {
+                "Shotgun" => "shotgun",
+                "Pistol" => "pistol",
+                "Glaive" | "Hound" => "melee",
+                _ => "rifle",
+            },
         }
     }
 
