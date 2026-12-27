@@ -1,6 +1,6 @@
 # Camino a 1.0 — paridad con la webapp
 
-La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado). La versión **`1.1.0` (26-dic-2026)** añade el formulario de Rivens completo (36 estadísticas con rangos por clase y validación).
+La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado). La versión **`1.1.0` (26-dic-2026)** añade el formulario de Rivens completo (36 estadísticas con rangos por clase y validación). La versión **`1.2.0` (27-dic-2026)** añade el **Ranking Riven** (con modos Con build / Solo Riven y ranking de positivas, combinaciones, negativas y Riven recomendado), los **objetivos de daño por disparo** (stacks completos y primer disparo en frío) en Build y Ranking, el **buscador en desplegables**, el **enemigo personalizable** en Ranking Riven y notas automáticas de bloqueo/métrica.
 
 ## Criterios de aceptación para 1.0
 
@@ -79,22 +79,22 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 
 ## Estado
 
-- **Versión `1.1.0`** en Cargo y en la app (release actual). Checklist de 1.0 completo y ampliación de Rivens publicada.
-- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con releases públicos `v1.0.0` y `v1.1.0` (Windows x64 + código fuente, licencia MIT).
+- **Versión `1.2.0`** en Cargo y en la app (release actual). Checklist de 1.0 completo; 1.1.0 (Rivens completos) y 1.2.0 (Ranking Riven, objetivos de disparo, buscador) publicadas.
+- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con releases públicos `v1.0.0`, `v1.1.0` y `v1.2.0` (Windows x64 + código fuente, licencia MIT).
 
-## Ampliación posterior a 1.0 (en `main`, pendiente de decidir versión/release)
+## Ampliación posterior a 1.0 (publicada hasta 1.2.0)
 
 - [x] **Formulario de Rivens completo**: las 36 estadísticas admitidas (32 normales y las empalmadas/spliced, con elemento básico/combinado y facción) en Build y Comparador de Rivens; rangos mínimos/máximos por clase de arma según la wiki (revisión 19-dic-2026; todos 1.20×); pista de rango por campo, aviso rojo fuera de rango/bloqueo del cálculo y limpieza al cambiar de clase. Los campos no modelados se muestran en gris (se validan y guardan, pero no alteran el DPS).
 - [x] `riven_stats.rs` con metadatos, rangos y validación; `riven_mod` mapea además `status_damage`→`sdmg`, `weak_point_damage`→`wpd` y `weak_point_crit`→`wpcc`; `riven_has_stats`/`riven_key` cubren las 36 claves; `enemies.json` añade `bonus` a Scaldra/Techrot para el daño de facción empalmado.
 - [x] **Publicada como versión `1.1.0`** (26-dic-2026): bump de versión, changelog, README/PARITY actualizados, binario Windows x64 + código fuente y release en GitHub.
-- [x] **Objetivos del optimizador** (en `main`, pendiente de publicar como `1.2.0`):
+- [x] **Objetivos del optimizador** (publicada en `1.2.0`):
   - `GoalKind` (`Ttk`, `ShotFull`, `ShotCold`) y claves `GOAL_DPS` (`dps`), `GOAL_SHOT` (`shot`), `GOAL_SHOT_COLD` (`shot_cold`) en `model.rs`; `goals()` ofrece los tres.
   - `fight.rs`: `ShotDamage`, `shot_damage_full` (estado estacionario a 3600 s, arcanos a máximo) y `shot_damage_cold` (estado frío, crítico estático, sin estados del objetivo); daño efectivo contra sobre-guardia → escudo (+Toxina) → salud tras armadura.
   - `model.rs`: `cold_mod`/`cold_opts` quitan partes condicionales y arcanos de stacks para el primer disparo en frío; `score_for_goal`/`score_ordering`/`evaluate_shot`; `evaluate_build` devuelve el score del objetivo; `Optimizer` y `optimize` usan el score del objetivo, con haz más ancho y sin carrera Monte Carlo para objetivos de disparo; `run_exhaustive_with` y Auto Progenitor/Auto arcanos comparan por score del objetivo; `BuildResult` expone `goal`, `shot_full`, `shot_cold`.
   - UI: selector **Objetivo del optimizador** en Build (3 opciones + descripción) y selector **Objetivo** en Ranking Riven; resultados de Build con tiles de daño por disparo y aviso de que DPS/TTK/simulación/marginales son referencia; tablas de Ranking con columnas «Daño/disparo» / «TTK (ref.)» y notas para stats sin efecto en la métrica de disparo (cadencia, recarga, cargador, duración de estado, prob. de estado, puntos débiles al 0 %).
   - Verificación: `crates/core/tests/shot_goals.rs` (3 tests), ranking de disparo en release (~10 s con build, 0,0 s solo Riven), UI `egui_kittest` con selector y reporte de disparo, pruebas manuales en la app real.
   - Límites: «stacks completos» usa el estado estacionario del modelo analítico (objetivo con todos los estados y arcanos de stacks al máximo); «primer disparo en frío» conserva los toggles explícitos del arcano (energía, buffs, etc.) y los bonos estáticos; no modela overkill multi-capa dentro de un mismo disparo; DPS/TTK, `fightSim`, marginales y Comparador de Rivens siguen siendo TTK.
-- [x] **Ranking de stats Riven por arma** (en `main`, pendiente de publicar como `1.2.0`):
+- [x] **Ranking de stats Riven por arma** (publicada en `1.2.0`):
   - Página **Ranking Riven** (`pages/riven_ranking.rs`): selector de **modo** (Con build optimizada / Solo Riven sin otros mods), arma/ataque, objetivo con el mismo editor de enemigo que Build (preset o **Personalizado**: facción, salud, escudo, armadura, tope, nivel base) + nivel/Eximus/Steel Path/shield gate/weak point hits/condicionales/recarga, botón con hilo nativo, progreso por etapas, tiempo transcurrido, cancelación y persistencia del formulario.
   - Buscador en desplegables (`combo_search` en `widgets.rs`): los combos con ≥10 opciones (armas de Build/Comparar/Ranking, presets de enemigo, facción, mods forzados, Exilus) muestran «Escribe para buscar…» al abrirse, filtran al escribir sin distinguir mayúsculas/tildes; clic o Intro seleccionan, Escape/clic fuera cierran. `enemy_picker` compartido entre Build y Ranking; `EnemyConfig` deriva `PartialEq`.
   - `riven_shapes.rs` generado de la tabla de la wiki: intervalos exactos por forma (`+3 -1`, `+2 -1`, `+3 -0`, `+2 -0`) para las stats modeladas, con Faction Damage convertido a % aditivo.
@@ -102,4 +102,5 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
   - UI de resultados: resumen y mods de la build base (o aviso de base sin mods), tablas de positivas, combinaciones, negativas (penalización mejor/peor tirada, DPS/TTK, notas) y tarjeta del Riven recomendado; tablas con scroll horizontal; capturas revisadas a 1320×860.
   - Verificación: smoke completo de ranking en release (`cargo test --release -p warframe-core --test riven_ranking -- --ignored`, ~40 s), test rápido de modo Solo Riven y pruebas manuales de Skana Prime (Melee), Lex Prime (Pistola) y Strun Wraith (Shotgun).
   - Límites: tasa/TTK analítica de `engage` (sin `fightSim`/IC extra por candidato), combinaciones limitadas al pool de mejores stats, resultados dependientes del objetivo; no es una tasación de mercado.
-- [ ] Decidir/publicar la versión `1.2.0` con el ranking de Rivens.
+- [x] **Corrección Auto arcanos / Auto Progenitor**: `score_better` trataba `-∞` como referencia inicial con tolerancia infinita (`NaN`) y nunca aceptaba al primer candidato, devolviendo «No hay candidatos para los arcanos automáticos»; ahora gestiona valores no finitos y los bucles aceptan el primer candidato (`best.is_none() || ...`). Test en `shot_goals.rs` y verificado en la app real (Strun Wraith + Auto arcanos elige Primary Overcharge).
+- [x] **Publicada la versión `1.2.0`** (27-dic-2026): bump de versión, changelog/README/PARITY/Info actualizados, binario Windows x64 + ZIP con README y licencia, tag `v1.2.0` y release en GitHub.

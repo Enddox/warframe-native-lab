@@ -705,7 +705,7 @@ where
                 let mut env = json!({});
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
-                if model::score_better(r.built.score, best_rate) {
+                if best.is_none() || model::score_better(r.built.score, best_rate) {
                     best_rate = r.built.score;
                     best = Some((r, el.to_owned()));
                 }
@@ -732,7 +732,7 @@ where
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
                 let rate = r.built.score;
-                if model::score_better(rate, best_rate) {
+                if best.is_none() || model::score_better(rate, best_rate) {
                     best_rate = rate;
                     best = Some((r, name));
                 }

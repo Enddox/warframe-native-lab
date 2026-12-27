@@ -56,6 +56,13 @@ fn goals_expose_ttk_and_two_single_shot_objectives() {
     assert_eq!(goal_kind(GOAL_SHOT), GoalKind::ShotFull);
     assert_eq!(goal_kind(GOAL_SHOT_COLD), GoalKind::ShotCold);
     assert_eq!(goal_kind("unknown"), GoalKind::Ttk);
+    // Selection helpers must accept the first finite score against an initial -inf best.
+    assert!(model::score_better(4.9, f64::NEG_INFINITY));
+    assert!(model::score_better(0.0, f64::NEG_INFINITY));
+    assert!(!model::score_better(f64::NAN, f64::NEG_INFINITY));
+    assert!(!model::score_better(f64::NEG_INFINITY, f64::NEG_INFINITY));
+    assert!(!model::score_better(4.0, 4.0));
+    assert!(model::score_better(4.0, 3.0));
 }
 
 #[test]

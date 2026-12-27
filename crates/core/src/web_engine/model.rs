@@ -2039,7 +2039,14 @@ fn cmp_rate(a: f64, b: f64) -> std::cmp::Ordering {
 }
 
 /// Whether `a` is strictly better than `b` for any goal score (same tolerance as the optimizer).
+/// Non-finite reference values (e.g. an initial `-inf` best score) are handled without NaN.
 pub fn score_better(a: f64, b: f64) -> bool {
+    if !a.is_finite() {
+        return false;
+    }
+    if !b.is_finite() {
+        return a > b;
+    }
     better_rate(a, b)
 }
 

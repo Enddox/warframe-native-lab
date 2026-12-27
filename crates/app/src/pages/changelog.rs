@@ -13,6 +13,19 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.2.0",
+        date: "27 dic 2026",
+        title: "Versión 1.2 — Ranking Riven, daño por disparo y buscador",
+        body: &[
+            "Ranking Riven: nueva pestaña para elegir arma y modo de ataque, enemigo (preset o Personalizado con facción, salud, escudo, armadura, tope y nivel base, como en Build) y escenario, y rankear todas las stats positivas modeladas, todas las combinaciones legales +2 -1 / +3 -1 del pool de mejores stats, los negativos modelados (mejor y peor tirada) y un Riven recomendado. Modos Con build optimizada (7 mods re-optimizados por candidato) y Solo Riven (sin otros mods), con progreso por etapas y cancelación.",
+            "Objetivos del optimizador en Build y Ranking Riven: Fastest kill (TTK), Daño por disparo · stacks completos y Primer disparo en frío. Los objetivos de disparo miden el daño directo efectivo de un disparo contra la capa actual del objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin DoTs, cadencia, recarga ni munición.",
+            "Desplegables con buscador («Escribe para buscar…») en listas largas (armas de Build/Comparar/Ranking, enemigos, facción, mods forzados, Exilus): filtra al escribir sin distinguir mayúsculas ni tildes; clic o Intro seleccionan.",
+            "Ranking más preciso y claro: todas las positivas y combinaciones legales del pool se evalúan exactamente; negativos con mejor y peor tirada re-optimizadas; notas automáticas cuando la stat no entra en la métrica (p. ej. cadencia, recarga o cargador con objetivos de disparo), cuando un mod bloquea la stat o cuando la facción no afecta al objetivo.",
+            "Corrección: Auto arcanos y Auto Progenitor vuelven a seleccionar el mejor candidato (la comparación con el mejor inicial −∞ fallaba y mostraba «No hay candidatos»).",
+            "57 tests de core + 1 doctest + 16 unitarios de app + 11 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.1.0",
         date: "26 dic 2026",
         title: "Versión 1.1 — Rivens completos",
