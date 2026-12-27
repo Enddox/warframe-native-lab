@@ -54,6 +54,7 @@ fn synth_base(o: &[(&str, f64)], melee: bool, primary: bool) -> PreparedBase {
         beam: None,
         ammo_base: 1.0,
         no_mag_bonus: false,
+        galvanic_reload: 0.0,
     };
     for (k, v) in o {
         match *k {
