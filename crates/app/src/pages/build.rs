@@ -1306,6 +1306,7 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
     if goal_kind != model::GoalKind::Ttk {
         let sf = res.shot_full.effective(&res.enemy);
         let sc = res.shot_cold.effective(&res.enemy);
+        let sp = res.shot_pellet.effective(&res.enemy);
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             stat_tile(
@@ -1328,13 +1329,29 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
                     TEXT
                 },
             );
+            stat_tile(
+                ui,
+                "Daño/perdigón · stacks completos",
+                &fmt_num(sp, 0),
+                if goal_kind == model::GoalKind::PelletFull {
+                    GREEN
+                } else {
+                    TEXT
+                },
+            );
         });
         ui.label(
             RichText::new(format!(
-                "Optimizado para «{}»: daño directo efectivo de un disparo contra la capa \
-                 actual del objetivo. El DPS/TTK y la simulación de abajo son referencia del \
-                 mismo build; el estudio marginal mide % DPS (TTK) y no el objetivo de disparo.",
-                goal_label(&res.goal)
+                "Optimizado para «{}»: daño directo efectivo de {} contra la capa actual del \
+                 objetivo (el perdigón no multiplica por perdigones base ni multishot). El DPS/TTK \
+                 y la simulación de abajo son referencia del mismo build; el estudio marginal mide \
+                 % DPS (TTK) y no el objetivo de disparo.",
+                goal_label(&res.goal),
+                if goal_kind == model::GoalKind::PelletFull {
+                    "un perdigón"
+                } else {
+                    "un disparo"
+                }
             ))
             .size(10.5)
             .color(MUTED),

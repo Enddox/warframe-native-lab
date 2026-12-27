@@ -246,6 +246,7 @@ fn build_controls_toggle_and_start_loading_state() {
     assert_label(&h, "Fastest kill (TTK)");
     assert_label(&h, "Daño por disparo · stacks completos");
     assert_label(&h, "Primer disparo en frío");
+    assert_label(&h, "Daño por perdigón · stacks completos");
     assert_eq!(h.state().build.form.goal, "dps");
 
     // Toggle checkboxes and duration -> form state changes.
@@ -483,6 +484,7 @@ fn ranking_page_controls_and_initial_state() {
     assert_label(&h, "Fastest kill (TTK)");
     assert_label(&h, "Daño por disparo · stacks completos");
     assert_label(&h, "Primer disparo en frío");
+    assert_label(&h, "Daño por perdigón · stacks completos");
     assert_label(&h, "Arma y ataque");
     assert_label(&h, "Objetivo y escenario");
     assert_label(&h, "Enemigo");
@@ -720,12 +722,22 @@ fn ranking_report_view_renders_tables() {
     let mut shot = page_harness(Page::RivenRanking);
     let mut report = sample_report();
     report.goal = "shot".into();
-    shot.state_mut().ranking.report = Some(report);
+    shot.state_mut().ranking.report = Some(report.clone());
     shot.run();
     assert_label(&shot, "Daño/disparo base");
     assert_label(&shot, "Daño/disparo / TTK (mejor)");
     assert_label(&shot, "Daño por disparo · stacks completos");
     assert!(!has_label(&shot, "DPS efectivo base"));
+
+    // Pellet-goal report labels the metric as damage per pellet.
+    let mut pellet = page_harness(Page::RivenRanking);
+    report.goal = "pellet".into();
+    pellet.state_mut().ranking.report = Some(report);
+    pellet.run();
+    assert_label(&pellet, "Daño/perdigón base");
+    assert_label(&pellet, "Daño/perdigón / TTK (mejor)");
+    assert_label(&pellet, "Daño por perdigón · stacks completos");
+    assert!(!has_label(&pellet, "DPS efectivo base"));
 }
 
 #[test]

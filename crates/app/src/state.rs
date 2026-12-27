@@ -145,6 +145,7 @@ pub fn goal_label(goal: &str) -> &'static str {
         model::GoalKind::Ttk => "Fastest kill (TTK)",
         model::GoalKind::ShotFull => "Daño por disparo · stacks completos",
         model::GoalKind::ShotCold => "Primer disparo en frío",
+        model::GoalKind::PelletFull => "Daño por perdigón · stacks completos",
     }
 }
 
@@ -153,6 +154,7 @@ pub fn normalize_goal(goal: &str) -> String {
         model::GoalKind::Ttk => model::GOAL_DPS.to_owned(),
         model::GoalKind::ShotFull => model::GOAL_SHOT.to_owned(),
         model::GoalKind::ShotCold => model::GOAL_SHOT_COLD.to_owned(),
+        model::GoalKind::PelletFull => model::GOAL_PELLET.to_owned(),
     }
 }
 
@@ -1312,6 +1314,16 @@ mod tests {
         rf.goal = model::GOAL_SHOT.into();
         let (_, st) = rf.to_ranking_state(cat).unwrap();
         assert_eq!(st.goal, model::GOAL_SHOT);
+        rf.goal = model::GOAL_PELLET.into();
+        let (_, st) = rf.to_ranking_state(cat).unwrap();
+        assert_eq!(st.goal, model::GOAL_PELLET);
+        bf.goal = model::GOAL_PELLET.into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_PELLET);
+        assert_eq!(
+            goal_label(model::GOAL_PELLET),
+            "Daño por perdigón · stacks completos"
+        );
         assert_eq!(
             goal_label(model::GOAL_SHOT),
             "Daño por disparo · stacks completos"

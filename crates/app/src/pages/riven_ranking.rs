@@ -167,8 +167,9 @@ fn goal_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
     ui.label(RichText::new(desc).size(10.5).color(MUTED));
     ui.label(
         RichText::new(
-            "TTK maximiza muertes/s (1/TTK). «Daño por disparo · stacks completos» y «Primer \
-             disparo en frío» maximizan el daño directo efectivo de un disparo contra la capa \
+            "TTK maximiza muertes/s (1/TTK). «Daño por disparo» y «Primer disparo en frío» \
+             maximizan el daño directo efectivo de un disparo, y «Daño por perdigón» el de un \
+             solo perdigón (sin multiplicar por perdigones base ni multishot), contra la capa \
              actual del objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin \
              DoTs, cadencia, recarga ni munición.",
         )
@@ -262,9 +263,18 @@ fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
     }
 }
 
+fn metric_title(kind: GoalKind) -> &'static str {
+    match kind {
+        GoalKind::Ttk => "DPS",
+        GoalKind::PelletFull => "Daño/perdigón",
+        _ => "Daño/disparo",
+    }
+}
+
 fn metric_noun(kind: GoalKind) -> &'static str {
     match kind {
         GoalKind::Ttk => "DPS",
+        GoalKind::PelletFull => "daño por perdigón",
         _ => "daño por disparo",
     }
 }
@@ -283,7 +293,7 @@ fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank], kind: GoalK
                         "#",
                         "Estadística",
                         "Valor probado",
-                        if ttk_mode { "DPS" } else { "Daño/disparo" },
+                        metric_title(kind),
                         if ttk_mode { "TTK" } else { "TTK (ref.)" },
                         "Ganancia vs base",
                     ] {
@@ -339,7 +349,7 @@ fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank], kind: GoalKind)
                         "#",
                         "Forma",
                         "Positivos",
-                        if ttk_mode { "DPS" } else { "Daño/disparo" },
+                        metric_title(kind),
                         if ttk_mode { "TTK" } else { "TTK (ref.)" },
                         "Ganancia vs base",
                     ] {
@@ -401,6 +411,8 @@ fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank], kind: Goal
                         },
                         if ttk_mode {
                             "DPS / TTK (mejor)"
+                        } else if kind == GoalKind::PelletFull {
+                            "Daño/perdigón / TTK (mejor)"
                         } else {
                             "Daño/disparo / TTK (mejor)"
                         },
@@ -488,7 +500,7 @@ fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation, kind: GoalK
             stat_line(ui, "DPS", &fmt_dps(rec.dps), CYAN);
             stat_line(ui, "TTK", &fmt_ttk(rec.ttk), TEXT);
         } else {
-            stat_line(ui, "Daño/disparo", &fmt_dps(rec.shot), CYAN);
+            stat_line(ui, metric_title(kind), &fmt_dps(rec.shot), CYAN);
             stat_line(ui, "TTK (ref.)", &fmt_ttk(rec.ttk), TEXT);
         }
         stat_line(ui, "Ganancia vs base", &fmt_gain(rec.gain_pct), GREEN);
@@ -551,7 +563,7 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             } else {
                 stat_tile(
                     ui,
-                    "Daño/disparo base",
+                    &format!("{} base", metric_title(kind)),
                     &fmt_dps(report.baseline_shot),
                     CYAN,
                 );
@@ -612,10 +624,16 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
                 .color(MUTED),
             );
         } else {
+            let what = if kind == GoalKind::PelletFull {
+                "Daño/perdigón = daño directo efectivo de un solo perdigón contra la capa actual \
+                 del objetivo (sin multiplicar por perdigones base ni multishot)"
+            } else {
+                "Daño/disparo = daño directo efectivo de un disparo contra la capa actual del \
+                 objetivo"
+            };
             ui.label(
                 RichText::new(format!(
-                    "Daño/disparo = daño directo efectivo de un disparo contra la capa actual del \
-                     objetivo (sobre-guardia > escudo + toxina > salud tras armadura), con «{}» \
+                    "{what} (sobre-guardia > escudo + toxina > salud tras armadura), con «{}» \
                      (motor exacto; sin DoTs, cadencia, recarga ni munición). Los porcentajes \
                      comparan siempre contra la base sin Riven ({base_label}); el TTK es \
                      referencia del mismo build.",

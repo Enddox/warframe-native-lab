@@ -43,7 +43,7 @@ use crate::web_engine::WebCatalog;
 use crate::web_engine::combat::{DiscreteResult, FightSimResult, engage_discrete, fight_sim};
 use crate::web_engine::enemy;
 use crate::web_engine::fight::{
-    EngageResult, ShotDamage, engage, shot_damage_cold, shot_damage_full,
+    EngageResult, ShotDamage, engage, shot_damage_cold, shot_damage_full, shot_damage_pellet,
 };
 use crate::web_engine::precision::{
     McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
@@ -65,6 +65,9 @@ pub const GOAL_DPS: &str = "dps";
 pub const GOAL_SHOT: &str = "shot";
 /// Objective: direct damage of the first trigger pull from a cold start (no stacks anywhere).
 pub const GOAL_SHOT_COLD: &str = "shot_cold";
+/// Objective: direct damage of a single pellet/projectile with full stacks (multishot and base
+/// pellet count are not multiplied in; no DoTs, fire rate, reload or ammo).
+pub const GOAL_PELLET: &str = "pellet";
 pub const TIMES: [f64; 4] = [30.0, 60.0, 120.0, 300.0];
 
 pub const ARC_KINSHIP_MAX_BUFFS: i64 = 99;
@@ -174,13 +177,16 @@ pub enum GoalKind {
     ShotFull,
     /// Direct damage of the first trigger pull from a cold start.
     ShotCold,
+    /// Direct damage of one pellet/projectile with full stacks (ignores pellet count/multishot).
+    PelletFull,
 }
 
-/// Maps a goal key (`"dps"`, `"shot"`, `"shot_cold"`) to its objective kind.
+/// Maps a goal key (`"dps"`, `"shot"`, `"shot_cold"`, `"pellet"`) to its objective kind.
 pub fn goal_kind(goal: &str) -> GoalKind {
     match goal {
         GOAL_SHOT => GoalKind::ShotFull,
         GOAL_SHOT_COLD => GoalKind::ShotCold,
+        GOAL_PELLET => GoalKind::PelletFull,
         _ => GoalKind::Ttk,
     }
 }
@@ -205,6 +211,13 @@ pub fn goals() -> Vec<(&'static str, &'static str, &'static str)> {
             "Daño directo esperado del primer disparo desde cero: sin estados en el objetivo ni \
              bonos condicionales por muerte, puntería o acumulación; sin DoTs, cadencia, \
              recarga ni munición.",
+        ),
+        (
+            GOAL_PELLET,
+            "Daño por perdigón · stacks completos",
+            "Daño directo esperado de un solo perdigón/proyectil (sin multiplicar por el número \
+             de perdigones ni por multishot) con mods condicionales, arcanos de stacks y estados \
+             del objetivo al máximo; sin DoTs, cadencia, recarga ni munición.",
         ),
     ]
 }
@@ -613,6 +626,8 @@ pub struct BuildResult {
     pub shot_full: ShotDamage,
     /// Direct damage of the first trigger pull from a cold start (chosen build).
     pub shot_cold: ShotDamage,
+    /// Direct damage of one pellet/projectile with full stacks (chosen build).
+    pub shot_pellet: ShotDamage,
 }
 
 /// Results requested by the native UI after a build is chosen.
@@ -2189,6 +2204,10 @@ fn score_ordering(
             let cfg = configure(base, ord, o2);
             shot_damage_full(&cfg, enemy).effective(enemy)
         }
+        GoalKind::PelletFull => {
+            let cfg = configure(base, ord, o2);
+            shot_damage_pellet(&cfg, enemy).effective(enemy)
+        }
         GoalKind::ShotCold => {
             let cfg = configure_cold(base, ord, o2);
             shot_damage_cold(&cfg, enemy).effective(enemy)
@@ -2223,9 +2242,10 @@ pub fn score_for_goal(
     best.unwrap_or(0.0)
 }
 
-/// Direct damage of one trigger pull for a fixed set of mods (best element ordering) under a
-/// shot goal. `GOAL_SHOT_COLD` uses the cold first shot; any other goal falls back to the
-/// full-stack profile.
+/// Direct damage of one trigger pull (or one pellet with `GOAL_PELLET`) for a fixed set of mods
+/// (best element ordering) under a shot goal. `GOAL_SHOT_COLD` uses the cold first shot;
+/// `GOAL_PELLET` uses the full-stack per-pellet profile; any other goal falls back to the
+/// full-stack per-shot profile.
 pub fn evaluate_shot(
     base: &PreparedBase,
     mods: &[Value],
@@ -2234,16 +2254,23 @@ pub fn evaluate_shot(
     opts: &Value,
 ) -> ShotDamage {
     let o2 = opts_with_enemy(opts, enemy);
-    let cold = goal_kind(goal) == GoalKind::ShotCold;
+    let kind = goal_kind(goal);
     let mut best: Option<ShotDamage> = None;
     let mut best_score = f64::NEG_INFINITY;
     for ord in orderings(mods, Some(base)) {
-        let d = if cold {
-            let cfg = configure_cold(base, &ord, &o2);
-            shot_damage_cold(&cfg, enemy)
-        } else {
-            let cfg = configure(base, &ord, &o2);
-            shot_damage_full(&cfg, enemy)
+        let d = match kind {
+            GoalKind::ShotCold => {
+                let cfg = configure_cold(base, &ord, &o2);
+                shot_damage_cold(&cfg, enemy)
+            }
+            GoalKind::PelletFull => {
+                let cfg = configure(base, &ord, &o2);
+                shot_damage_pellet(&cfg, enemy)
+            }
+            _ => {
+                let cfg = configure(base, &ord, &o2);
+                shot_damage_full(&cfg, enemy)
+            }
         };
         let sc = d.effective(enemy);
         if best.is_none() || sc > best_score {
@@ -2383,6 +2410,7 @@ pub fn finish(
     );
     let opts_full = opts_with_enemy(&opts, &ctx.enemy);
     let shot_full = shot_damage_full(&built.cfg, &ctx.enemy);
+    let shot_pellet = shot_damage_pellet(&built.cfg, &ctx.enemy);
     let shot_cold = {
         let ord = built.mods.clone();
         let cfg_cold = configure_cold(&ctx.base, &ord, &opts_full);
@@ -2411,6 +2439,7 @@ pub fn finish(
         goal: ctx.goal.clone(),
         shot_full,
         shot_cold,
+        shot_pellet,
     }
 }
 

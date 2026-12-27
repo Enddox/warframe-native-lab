@@ -395,6 +395,32 @@ fn shot_direct_layers(
 /// Corrosive strip, Heat, Cold, Puncture, unique statuses for Galvanized Shot/Aptitude), full
 /// kill-stack arcanes and the full-stack mod values baked into `cfg`. No DoT ticks.
 pub fn shot_damage_full(cfg: &Config, enemy: &Value) -> ShotDamage {
+    shot_damage_full_pellets(cfg, enemy, cfg.p_pellets)
+}
+
+/// Direct damage of a single pellet/projectile with full stacks: same profile as
+/// [`shot_damage_full`] but for one pellet only. The base pellet count and multishot are not
+/// multiplied in, and the target's steady-state proc rates are also taken per pellet, so
+/// multishot mods do not change this metric at all.
+pub fn shot_damage_pellet(cfg: &Config, enemy: &Value) -> ShotDamage {
+    let pellets = cfg.p_pellets.max(1e-12);
+    let mut per_pellet = cfg.clone();
+    if (pellets - 1.0).abs() > 1e-12 {
+        let inv = 1.0 / pellets;
+        per_pellet.h *= inv;
+        per_pellet.lam *= inv;
+        for i in 0..18 {
+            per_pellet.lam_t[i] *= inv;
+            per_pellet.lam_nat[i] *= inv;
+            per_pellet.lam_extra[i] *= inv;
+            per_pellet.base_extra[i] *= inv;
+        }
+        per_pellet.proc_src_rate *= inv;
+    }
+    shot_damage_full_pellets(&per_pellet, enemy, 1.0)
+}
+
+fn shot_damage_full_pellets(cfg: &Config, enemy: &Value, pellets: f64) -> ShotDamage {
     let st = state_at(cfg, enemy, SHOT_STEADY_T);
     let n = cfg.arc.as_ref().map(|a| a.max).unwrap_or(0.0);
     let out_mult = cfg.arc_output_mult
@@ -429,7 +455,7 @@ pub fn shot_damage_full(cfg: &Config, enemy: &Value) -> ShotDamage {
     } else {
         1.0
     };
-    shot_direct_layers(cfg, enemy, &st, cfg.p_pellets, f, out_mult)
+    shot_direct_layers(cfg, enemy, &st, pellets, f, out_mult)
 }
 
 /// Target/player state of the very first trigger pull from a cold start: no statuses or debuff

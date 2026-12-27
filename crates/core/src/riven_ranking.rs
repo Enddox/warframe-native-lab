@@ -1004,35 +1004,40 @@ pub fn rank_riven_stats(
                     }
                 }
                 if penalty_best.abs() < 0.005 && notes.is_empty() {
-                    let msg = match job.cand.stat_key {
-                        "fr" if !ttk_goal => Some(
-                            "Sin efecto en daño por disparo: la cadencia no entra en la métrica.",
-                        ),
-                        "rl" if !ttk_goal => Some(
-                            "Sin efecto en daño por disparo: la recarga no entra en la métrica.",
-                        ),
-                        "mag" if !ttk_goal => Some(
-                            "Sin efecto en daño por disparo: el cargador no entra en la métrica.",
-                        ),
+                    let noun = match model::goal_kind(&goal) {
+                        model::GoalKind::Ttk => "DPS",
+                        model::GoalKind::PelletFull => "daño por perdigón",
+                        _ => "daño por disparo",
+                    };
+                    let msg: Option<String> = match job.cand.stat_key {
+                        "fr" if !ttk_goal => Some(format!(
+                            "Sin efecto en {noun}: la cadencia no entra en la métrica."
+                        )),
+                        "rl" if !ttk_goal => Some(format!(
+                            "Sin efecto en {noun}: la recarga no entra en la métrica."
+                        )),
+                        "mag" if !ttk_goal => Some(format!(
+                            "Sin efecto en {noun}: el cargador no entra en la métrica."
+                        )),
                         "dur" if !ttk_goal => {
-                            Some("Sin efecto en daño por disparo: no hay DoTs en la métrica.")
+                            Some(format!("Sin efecto en {noun}: no hay DoTs en la métrica."))
                         }
                         "status_damage" if !ttk_goal => {
-                            Some("Sin efecto en daño por disparo: no hay DoTs en la métrica.")
+                            Some(format!("Sin efecto en {noun}: no hay DoTs en la métrica."))
                         }
-                        "sc" if !ttk_goal => Some(
-                            "Sin efecto en daño por disparo: la prob. de estado no altera el golpe directo.",
-                        ),
+                        "sc" if !ttk_goal => Some(format!(
+                            "Sin efecto en {noun}: la prob. de estado no altera el golpe directo."
+                        )),
                         "weak_point_damage" | "weak_point_crit" if !weak_hits => {
-                            Some("Sin efecto: 0 % de puntos débiles en el escenario.")
+                            Some("Sin efecto: 0 % de puntos débiles en el escenario.".to_string())
                         }
-                        _ if !ttk_goal => {
-                            Some("Sin efecto en la métrica de daño por disparo con esta build.")
-                        }
-                        _ => Some("Sin efecto en el DPS con esta build."),
+                        _ if !ttk_goal => Some(format!(
+                            "Sin efecto en la métrica de {noun} con esta build."
+                        )),
+                        _ => Some("Sin efecto en el DPS con esta build.".to_string()),
                     };
                     if let Some(m) = msg {
-                        notes.push(m.to_string());
+                        notes.push(m);
                     }
                 }
                 Some(NegativeStatRank {

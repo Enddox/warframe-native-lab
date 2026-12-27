@@ -1,8 +1,8 @@
 use serde_json::json;
 use warframe_core::web_engine::catalog;
 use warframe_core::web_engine::model::{
-    self, BuildState, EnemyConfig, GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD, GoalKind, evaluate_build,
-    evaluate_shot, goal_kind, goals, score_for_goal,
+    self, BuildState, EnemyConfig, GOAL_DPS, GOAL_PELLET, GOAL_SHOT, GOAL_SHOT_COLD, GoalKind,
+    evaluate_build, evaluate_shot, goal_kind, goals, score_for_goal,
 };
 
 fn lancer() -> EnemyConfig {
@@ -51,10 +51,11 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
 fn goals_expose_ttk_and_two_single_shot_objectives() {
     let g = goals();
     let keys: Vec<&str> = g.iter().map(|(k, _, _)| *k).collect();
-    assert_eq!(keys, vec![GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD]);
+    assert_eq!(keys, vec![GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD, GOAL_PELLET]);
     assert_eq!(goal_kind(GOAL_DPS), GoalKind::Ttk);
     assert_eq!(goal_kind(GOAL_SHOT), GoalKind::ShotFull);
     assert_eq!(goal_kind(GOAL_SHOT_COLD), GoalKind::ShotCold);
+    assert_eq!(goal_kind(GOAL_PELLET), GoalKind::PelletFull);
     assert_eq!(goal_kind("unknown"), GoalKind::Ttk);
     // Selection helpers must accept the first finite score against an initial -inf best.
     assert!(model::score_better(4.9, f64::NEG_INFINITY));
@@ -114,6 +115,51 @@ fn cold_first_shot_strips_conditional_mods_but_full_stacks_keeps_them() {
     assert!(cold_cd.effective(enemy) > base_cold.effective(enemy));
     assert!(cold_cd.health_total() > base_cold.health_total());
     assert!(cold_cd.raw > base_cold.raw); // expected crit damage is part of the shot
+}
+
+#[test]
+fn pellet_goal_measures_one_pellet_and_ignores_multishot() {
+    let cat = catalog().expect("catalog");
+    let (st, w) = state_for(&cat, "Primary", "Strun Wraith");
+    let ctx = model::context(&cat, &w, st.idx, &st);
+    let opts = ctx.opts.to_json();
+    let enemy = &ctx.enemy;
+
+    let base_pellet = evaluate_shot(&ctx.base, &[], enemy, GOAL_PELLET, &opts);
+    let base_shot = evaluate_shot(&ctx.base, &[], enemy, GOAL_SHOT, &opts);
+    assert!(base_pellet.effective(enemy) > 0.0);
+    assert!(ctx.base.ms0 > 1.0, "Strun Wraith should be multi-pellet");
+    // One pellet is a fraction of the whole trigger pull.
+    assert!(base_shot.effective(enemy) > base_pellet.effective(enemy));
+    assert!(base_shot.raw > base_pellet.raw);
+
+    // Multishot mods raise damage per shot but must not change damage per pellet (neither the
+    // pellet itself nor its per-pellet target-state proc rates).
+    let sc = mod_named(&cat, &w, "Galvanized Hell");
+    let pellet_sc = evaluate_shot(&ctx.base, &[sc.clone()], enemy, GOAL_PELLET, &opts);
+    let shot_sc = evaluate_shot(&ctx.base, &[sc.clone()], enemy, GOAL_SHOT, &opts);
+    assert!(close(pellet_sc.raw, base_pellet.raw, 1e-9));
+    assert!(close(
+        pellet_sc.effective(enemy),
+        base_pellet.effective(enemy),
+        1e-9
+    ));
+    assert!(shot_sc.raw > base_shot.raw * 2.0);
+
+    // The optimizer honours the pellet objective like the other shot goals.
+    let mut pellet_state = st.clone();
+    pellet_state.goal = GOAL_PELLET.to_owned();
+    let pctx = model::context(&cat, &w, pellet_state.idx, &pellet_state);
+    let mut env = json!({});
+    let chosen = model::optimize(&pctx, &pctx.lib, &mut env, false);
+    let res = model::finish(&cat, &pctx, &chosen, None);
+    assert_eq!(res.goal, GOAL_PELLET);
+    assert!(close(
+        res.built.score,
+        res.shot_pellet.effective(&res.enemy),
+        1e-9
+    ));
+    assert!(res.shot_pellet.effective(&res.enemy) > base_pellet.effective(enemy));
 }
 
 #[test]
@@ -181,7 +227,7 @@ fn optimizer_goals_change_the_build_for_the_same_library() {
     }
     // `score_for_goal` and `evaluate_build` agree, and shot goals match `evaluate_shot`.
     let base_opts = ctx_opts(&cat, &w, &st);
-    for goal in [GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD] {
+    for goal in [GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD, GOAL_PELLET] {
         let env = json!({"T": 60.0, "shieldMech": false});
         let sc = score_for_goal(
             &full_res.base,
