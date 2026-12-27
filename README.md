@@ -8,7 +8,7 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
 
 **[⬇ Descargar la última versión (Releases)](https://github.com/Enddox/warframe-native-lab/releases/latest)** · gratuita y de código abierto (licencia MIT).
 
-1. Descarga `WarframeNativeLab-v1.3.2-windows-x64.zip` (o el `.exe` directo).
+1. Descarga `WarframeNativeLab-v1.3.3-windows-x64.zip` (o el `.exe` directo).
 2. Descomprime la carpeta (o guarda el `.exe` donde quieras) y ejecuta **`warframe-native.exe`**.
 3. No requiere instalación, cuenta ni conexión a internet. En Windows puede aparecer el aviso de SmartScreen por ser un ejecutable sin firma comercial: pulsa «Más información → Ejecutar de todas formas».
 4. En otros sistemas (Linux/macOS) o si prefieres compilarlo tú mismo, sigue las instrucciones de [Ejecutar](#ejecutar): necesitas Rust 1.95 o superior.

@@ -13,6 +13,17 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.3.3",
+        date: "27 dic 2026",
+        title: "Versión 1.3.3 — Exhaustiva ~40× más rápida y optimizador en paralelo",
+        body: &[
+            "Búsqueda exhaustiva exprimida: las combinaciones se enumeran por índices (sin clonar mods JSON en el hilo principal), los orderings de elementos se calculan por índices con firmas compactas y el scoring usa configure_score/score_for_goal_refs sobre referencias, sin construir el Config/engage final que el escaneo descarta. Los lotes se evalúan en paralelo con Rayon en orden determinista (mismo top 80, empates y resultado que el escaneo secuencial). En un Ryzen 5 8600G (12 hilos), Fast con 168.322 combinaciones baja de 16,72 s a ~0,4 s (~40×) y el flujo exhaustivo completo de ~20,2 s a ~0,7 s.",
+            "Optimizador general y fightSim en paralelo: haz, expand_beam, pulido por finalista, cribado discreto (engage_discrete) y carrera Monte Carlo (candidatos y runs con steady_samples_parallel). run_fight_sim/fight_sim ejecutan cada run como una Session independiente en paralelo y agregan en orden de run: analyze con 120 runs tarda ~0,14 s y el smoke completo de Ranking Riven baja a ~20 s.",
+            "Asignador mimalloc como allocator global del binario para eliminar la contención del heap de Windows. La app usa por defecto todos los hilos lógicos del procesador (12 en un Ryzen 5 8600G); RAYON_NUM_THREADS permite limitarlos si se desea. El resultado es idéntico al anterior (paridad de motores y snapshot de fightSim verificados).",
+            "66 tests de core + 1 doctest + 16 unitarios de app + 12 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.3.2",
         date: "27 dic 2026",
         title: "Versión 1.3.2 — Armas robóticas y script de actualización desde la wiki",
