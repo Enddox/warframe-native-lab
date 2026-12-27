@@ -13,6 +13,19 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.3.0",
+        date: "27 dic 2026",
+        title: "Versión 1.3 — Seis objetivos: perdigón (stacks y frío) y TTK directo",
+        body: &[
+            "Nuevo objetivo «Daño por perdigón · stacks completos»: daño directo efectivo de un solo perdigón/proyectil con el perfil de stacks completos, sin multiplicar por perdigones base ni multishot y con la tasa de procs del objetivo calculada por perdigón (el multishot no cambia la puntuación).",
+            "Nuevo objetivo «Daño por perdigón en frío»: el primer perdigón desde cero (sin estados en el objetivo ni bonos condicionales por stacks), también sin multishot ni perdigones base.",
+            "Nuevo objetivo «Fastest kill · solo directo (sin DoT)»: minimiza el tiempo de muerte contando solo el daño directo de los impactos; los ticks de Slash, Heat, Toxin, Electricity, Gas y Blast no cuentan para matar al objetivo. Funciona con shield gate y arcanos de stacks; el optimizador omite la carrera Monte Carlo (que mide TTK con DoTs).",
+            "Build y Ranking Riven admiten los seis objetivos (TTK, TTK solo directo, Daño por disparo · stacks, Primer disparo en frío, Daño por perdigón · stacks, Daño por perdigón en frío) con etiquetas, columnas y notas adaptadas (DPS directo / TTK directo / Daño/perdigón).",
+            "Incluye las correcciones de 1.2.1: valores de Riven fuera de rango como avisos ámbar no bloqueantes (se aplican tal cual) y Auto arcanos/Auto Progenitor corregidos.",
+            "60 tests de core + 1 doctest + 16 unitarios de app + 11 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.2.1",
         date: "27 dic 2026",
         title: "Versión 1.2.1 — Rivens fuera de rango sin bloqueo",
