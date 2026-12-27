@@ -393,7 +393,7 @@ fn riven_compare_validation_and_start() {
         "Cada Riven necesita al menos una estadística distinta de cero.",
     );
 
-    // Out-of-range Riven -> range validation error, no worker started.
+    // Out-of-range Riven -> non-blocking warning (the value is kept and applied).
     h.state_mut().riven.form.a = RivenStats {
         dmg: 200.0,
         cc: 100.0,
@@ -402,21 +402,25 @@ fn riven_compare_validation_and_start() {
     h.state_mut().riven.form.b = RivenStats {
         ms: 120.0,
         cd: 80.0,
-        dmg: 999.0,
+        dmg: 400.0,
         ..Default::default()
     };
     h.state_mut().riven.error = None;
     h.run();
-    click_button_nth(&mut h, "Comparar Rivens", submit_index);
-    assert!(!h.state().riven.loading);
-    let err = h.state().riven.error.clone().unwrap_or_default();
-    assert!(err.contains("Riven B") && err.contains("Daño") && err.contains("fuera de rango"));
     assert!(
-        h.query_all_by_label_contains("Riven B: Daño")
+        h.query_all_by_label_contains("Aviso: valores fuera de rango")
             .next()
             .is_some(),
-        "the out-of-range Riven error should be displayed: {err}"
+        "out-of-range stats should display a warning"
     );
+    assert!(h.state().riven.error.is_none());
+    let (_, _, _, b_state) = h
+        .state()
+        .riven
+        .form
+        .to_web_compare(h.state().web.expect("catalog"))
+        .expect("out-of-range Riven should not block the comparison");
+    assert_eq!(b_state.stat("dmg"), "400");
 
     // Valid Rivens -> clicking starts the comparison (loading state) without panicking.
     h.state_mut().riven.form.a = RivenStats {

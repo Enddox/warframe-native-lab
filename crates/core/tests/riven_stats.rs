@@ -340,6 +340,14 @@ fn negative_out_of_range_message_keeps_the_minus_sign_and_shows_ranges() {
         msg.contains("rango máximo (8)"),
         "message should mention max rank: {msg}"
     );
+    assert!(
+        issues.iter().all(|i| !i.blocking),
+        "out-of-range values must be warnings, not blocking errors"
+    );
+
+    // Missing selectors remain blocking errors.
+    let missing = validate_riven_stats(RivenClass::Shotgun, &stats_with("elv", 90.0));
+    assert!(missing.iter().any(|i| i.blocking && i.field == "elv"));
 
     // Legal negatives are accepted, and -31.3 is valid for Melee attack speed.
     assert!(validate_riven_stats(RivenClass::Shotgun, &stats_with("fr", -55.0)).is_empty());

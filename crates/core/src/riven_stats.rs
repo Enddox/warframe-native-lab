@@ -837,6 +837,9 @@ pub fn riven_stat_available(class: RivenClass, def: &RivenStatDef) -> bool {
 pub struct RivenIssue {
     pub field: &'static str,
     pub message: String,
+    /// `true` when the issue prevents using the Riven (missing selector, unavailable stat,
+    /// non-finite value). Out-of-range values are warnings (`false`): they are kept and applied.
+    pub blocking: bool,
 }
 
 fn fmt_value(v: f64, unit: &str) -> String {
@@ -867,6 +870,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
             issues.push(RivenIssue {
                 field: def.key,
                 message: format!("{}: valor no válido.", def.label),
+                blocking: true,
             });
             continue;
         }
@@ -877,6 +881,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                     field: "elv",
                     message: "Elemento: elige un tipo de elemento para aplicar el % indicado."
                         .to_string(),
+                    blocking: true,
                 });
                 continue;
             }
@@ -884,6 +889,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                 issues.push(RivenIssue {
                     field: "elv",
                     message: format!("Elemento: \"{el}\" no es un elemento de Riven válido."),
+                    blocking: true,
                 });
                 continue;
             };
@@ -899,6 +905,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                         class.label(),
                         hint
                     ),
+                    blocking: false,
                 });
             }
             continue;
@@ -909,6 +916,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                 issues.push(RivenIssue {
                     field: "facv",
                     message: "Facción: elige una facción para aplicar el % indicado.".to_string(),
+                    blocking: true,
                 });
                 continue;
             }
@@ -924,6 +932,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                         fac,
                         hint
                     ),
+                    blocking: false,
                 });
             }
             continue;
@@ -936,6 +945,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                     def.label,
                     class.label()
                 ),
+                blocking: true,
             });
             continue;
         };
@@ -950,6 +960,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                     class.label(),
                     hint
                 ),
+                blocking: false,
             });
         }
     }

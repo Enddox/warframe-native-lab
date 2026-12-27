@@ -438,9 +438,13 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
                 }
                 for issue in validate_riven_stats(class, &form.riven) {
                     ui.label(
-                        RichText::new(format!("Riven: {}", issue.message))
-                            .size(10.5)
-                            .color(ACCENT),
+                        RichText::new(if issue.blocking {
+                            format!("Riven: {}", issue.message)
+                        } else {
+                            format!("Riven (aviso, se aplica igualmente): {}", issue.message)
+                        })
+                        .size(10.5)
+                        .color(if issue.blocking { ACCENT } else { GOLD }),
                     );
                 }
             }

@@ -453,14 +453,14 @@ fn riven_stat_row(
         changed = true;
     }
     let hint_text = if invalid {
-        format!("fuera de rango · {hint}")
+        format!("fuera de rango (aviso, se aplica) · {hint}")
     } else {
         hint
     };
     ui.label(
         RichText::new(hint_text)
             .size(10.5)
-            .color(if invalid { ACCENT } else { MUTED }),
+            .color(if invalid { GOLD } else { MUTED }),
     );
     changed
 }
@@ -505,12 +505,12 @@ fn riven_element_row(ui: &mut egui::Ui, class: RivenClass, r: &mut RivenStats) -
     let invalid = r.elem_pct != 0.0 && !ranges.as_ref().is_some_and(|rg| rg.accepts(r.elem_pct));
     ui.label(
         RichText::new(if invalid {
-            format!("fuera de rango · {hint}")
+            format!("fuera de rango (aviso, se aplica) · {hint}")
         } else {
             hint
         })
         .size(10.5)
-        .color(if invalid { ACCENT } else { MUTED }),
+        .color(if invalid { GOLD } else { MUTED }),
     );
     changed
 }
@@ -559,14 +559,14 @@ fn riven_faction_row(ui: &mut egui::Ui, class: RivenClass, r: &mut RivenStats) -
     let invalid =
         r.faction_pct != 0.0 && !ranges.as_ref().is_some_and(|rg| rg.accepts(r.faction_pct));
     let text = if invalid {
-        format!("fuera de rango · {hint}")
+        format!("fuera de rango (aviso, se aplica) · {hint}")
     } else {
         hint
     };
     ui.label(
         RichText::new(text)
             .size(10.5)
-            .color(if invalid { ACCENT } else { MUTED }),
+            .color(if invalid { GOLD } else { MUTED }),
     );
     changed
 }
@@ -576,8 +576,9 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats, class: RivenClass) -> b
     ui.label(
         RichText::new(format!(
             "Clase de Riven: {} · rangos normalizados 1.20× · introduce los valores del Riven a \
-             rango máximo (8) tal como los muestra el juego. En gris: el motor de daño de un objetivo \
-             no aplica ese atributo al DPS (se guarda y valida igualmente).",
+             rango máximo (8) tal como los muestra el juego. Los valores fuera de rango se marcan \
+             como aviso pero no bloquean el cálculo. En gris: el motor de daño de un objetivo no \
+             aplica ese atributo al DPS (se guarda y valida igualmente).",
             class.label()
         ))
         .size(10.5)

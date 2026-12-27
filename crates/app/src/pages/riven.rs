@@ -404,23 +404,44 @@ fn riven_card_status(ui: &mut egui::Ui, stats: &RivenStats, class: RivenClass) {
         return;
     }
     let issues = validate_riven_stats(class, stats);
-    if issues.is_empty() {
+    let blocking: Vec<_> = issues.iter().filter(|i| i.blocking).collect();
+    let warnings: Vec<_> = issues.iter().filter(|i| !i.blocking).collect();
+    if blocking.is_empty() && warnings.is_empty() {
         ui.label(RichText::new("Listo").size(11.0).color(GREEN));
-    } else {
+        return;
+    }
+    if !blocking.is_empty() {
         ui.label(
             RichText::new(format!(
                 "Riven con valores no válidos para la clase {} ({})",
                 class.label(),
-                issues.len()
+                blocking.len()
             ))
             .size(11.0)
             .color(ACCENT),
         );
-        for issue in issues {
+        for issue in blocking {
             ui.label(
                 RichText::new(format!("• {}", issue.message))
                     .size(10.5)
                     .color(ACCENT),
+            );
+        }
+    }
+    if !warnings.is_empty() {
+        ui.label(
+            RichText::new(format!(
+                "Aviso: valores fuera de rango según la wiki ({}) · se usarán igualmente",
+                warnings.len()
+            ))
+            .size(11.0)
+            .color(GOLD),
+        );
+        for issue in warnings {
+            ui.label(
+                RichText::new(format!("• {}", issue.message))
+                    .size(10.5)
+                    .color(GOLD),
             );
         }
     }

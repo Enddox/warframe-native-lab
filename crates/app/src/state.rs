@@ -276,7 +276,10 @@ impl BuildForm {
         let class = RivenClass::from_weapon(&weapon);
         let has_riven = riven_has_stats(&rv);
         if self.use_riven && has_riven {
-            let issues = validate_riven_stats(class, &self.riven);
+            let issues: Vec<_> = validate_riven_stats(class, &self.riven)
+                .into_iter()
+                .filter(|i| i.blocking)
+                .collect();
             if !issues.is_empty() {
                 return Err(format!(
                     "Riven no válido: {}",
@@ -552,8 +555,14 @@ impl RivenForm {
             .weapon(self.weapon_slot.label(), &self.weapon_name)
             .ok_or_else(|| "Selecciona un arma válida.".to_owned())?;
         let class = RivenClass::from_weapon(&weapon);
-        let issues_a = validate_riven_stats(class, &self.a);
-        let issues_b = validate_riven_stats(class, &self.b);
+        let issues_a: Vec<_> = validate_riven_stats(class, &self.a)
+            .into_iter()
+            .filter(|i| i.blocking)
+            .collect();
+        let issues_b: Vec<_> = validate_riven_stats(class, &self.b)
+            .into_iter()
+            .filter(|i| i.blocking)
+            .collect();
         if !issues_a.is_empty() || !issues_b.is_empty() {
             let mut parts: Vec<String> = Vec::new();
             if !issues_a.is_empty() {
@@ -1482,28 +1491,37 @@ mod tests {
         assert_eq!(a.stat("dmg"), "200");
         assert_eq!(b.stat("ms"), "120");
 
-        // Out-of-range damage (Shotgun max is 269.0).
+        // Out-of-range values are warnings, not blocking errors: the value is applied as typed.
         rf.b.dmg = 999.0;
-        let err = rf.to_web_compare(cat).unwrap_err();
-        assert!(err.contains("Riven B") && err.contains("Daño") && err.contains("fuera de rango"));
+        let (_, _, _, b_state) = rf.to_web_compare(cat).unwrap();
+        assert_eq!(b_state.stat("dmg"), "999");
+        let issues = validate_riven_stats(RivenClass::Shotgun, &rf.b);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.field == "dmg" && !i.blocking && i.message.contains("fuera de rango"))
+        );
         rf.b.dmg = 210.0;
 
-        // Element percentage needs a selected element; combined elements are positive-only.
+        // Blocking errors remain: element percentage needs a selected element.
         rf.a.elem_pct = 90.0;
         let err = rf.to_web_compare(cat).unwrap_err();
         assert!(err.contains("Elemento: elige"));
         rf.a.element = "Viral".into();
         assert!(rf.to_web_compare(cat).is_ok());
         rf.a.elem_pct = 300.0;
-        let err = rf.to_web_compare(cat).unwrap_err();
-        assert!(err.contains("Viral") && err.contains("fuera de rango"));
+        assert!(rf.to_web_compare(cat).is_ok()); // out of range: warning only
+        assert!(
+            validate_riven_stats(RivenClass::Shotgun, &rf.a)
+                .iter()
+                .any(|i| i.field == "elv" && !i.blocking)
+        );
         rf.a.elem_pct = 90.0;
 
         // Faction percent uses +36..+74 / -45..-24 (the wiki's x1.36..x1.74 / x0.55..x0.76).
         rf.a.faction = "Orokin".into();
         rf.a.faction_pct = 30.0;
-        let err = rf.to_web_compare(cat).unwrap_err();
-        assert!(err.contains("Facción") && err.contains("fuera de rango"));
+        assert!(rf.to_web_compare(cat).is_ok()); // out of range: warning only
         rf.a.faction_pct = -30.0;
         assert!(rf.to_web_compare(cat).is_ok());
         rf.a.faction_pct = 50.0;
@@ -1515,18 +1533,21 @@ mod tests {
         rf.a.recoil = 60.0;
         assert!(rf.to_web_compare(cat).is_ok());
         rf.a.recoil = -60.0;
-        let err = rf.to_web_compare(cat).unwrap_err();
-        assert!(err.contains("Retroceso") && err.contains("fuera de rango"));
+        assert!(rf.to_web_compare(cat).is_ok()); // out of range: warning only
         rf.a.recoil = 0.0;
 
-        // Build form rejects invalid Rivens before starting a calculation.
+        // Build form applies out-of-range values (warning) instead of rejecting them.
         let mut f = BuildForm::default();
         f.ensure_weapon(cat);
         f.use_riven = true;
         f.riven.dmg = 999.0;
-        let err = f.to_web_state(cat, false, 30_000).unwrap_err();
-        assert!(err.contains("Riven no válido") && err.contains("Daño"));
+        let (_, st) = f.to_web_state(cat, false, 30_000).unwrap();
+        assert_eq!(st.rv.stat("dmg"), "999");
         f.riven.dmg = 200.0;
+        f.riven.fr = -31.3; // Strun Wraith is a Shotgun; value outside the wiki range
+        let (_, st) = f.to_web_state(cat, false, 30_000).unwrap();
+        assert_eq!(st.rv.stat("fr"), "-31.3");
+        f.riven.fr = 0.0;
         f.riven.status_damage = 100.0;
         let (_, st) = f.to_web_state(cat, false, 30_000).unwrap();
         assert!(st.rv.on);
