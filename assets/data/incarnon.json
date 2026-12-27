@@ -30,7 +30,8 @@
         },
         {
           "name": "Galvanic Reload",
-          "note": "Utility: 40% chance to restore one round when hitting a target affected by Electricity (not modeled; does not affect Incarnon Form)."
+          "galvanicReload": 0.4,
+          "note": "Utility: 40% chance to restore one round into the magazine from the ammo pool when hitting a target affected by Electricity (modeled on the Normal form; does not affect Incarnon Form)."
         },
         {
           "name": "Swift Deliverance",
@@ -86,7 +87,8 @@
         },
         {
           "name": "Galvanic Reload",
-          "note": "Utility: 40% chance to restore one round when hitting a target affected by Electricity (not modeled; does not affect Incarnon Form)."
+          "galvanicReload": 0.4,
+          "note": "Utility: 40% chance to restore one round into the magazine from the ammo pool when hitting a target affected by Electricity (modeled on the Normal form; does not affect Incarnon Form)."
         },
         {
           "name": "Swift Deliverance",
@@ -142,7 +144,8 @@
         },
         {
           "name": "Galvanic Reload",
-          "note": "Utility: 40% chance to restore one round when hitting a target affected by Electricity (not modeled; does not affect Incarnon Form)."
+          "galvanicReload": 0.4,
+          "note": "Utility: 40% chance to restore one round into the magazine from the ammo pool when hitting a target affected by Electricity (modeled on the Normal form; does not affect Incarnon Form)."
         },
         {
           "name": "Swift Deliverance",
@@ -198,7 +201,8 @@
         },
         {
           "name": "Galvanic Reload",
-          "note": "Utility: 40% chance to restore one round when hitting a target affected by Electricity (not modeled; does not affect Incarnon Form)."
+          "galvanicReload": 0.4,
+          "note": "Utility: 40% chance to restore one round into the magazine from the ammo pool when hitting a target affected by Electricity (modeled on the Normal form; does not affect Incarnon Form)."
         },
         {
           "name": "Swift Deliverance",

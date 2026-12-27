@@ -2435,6 +2435,25 @@ impl<'a> Session<'a> {
         self.ammo_left = (self.ammo_left - p.ammo_cost).max(0.0);
     }
 
+    /// Galvanic Reload (Incarnon EVO3, Normal form): 40% chance to restore one round into the
+    /// magazine from the ammo pool when the shot hits a target already affected by Electricity
+    /// (once per shot regardless of pellets/multishot).
+    fn galvanic_reload_shot(&mut self, _t: f64, elec_before: bool) {
+        let cfg = self.cfg;
+        if cfg.galvanic_reload <= 0.0 || !elec_before {
+            return;
+        }
+        let periodic = cfg.mag.map(|m| m > 0.0).unwrap_or(false) && cfg.reload.is_some();
+        if !periodic {
+            return;
+        }
+        let roll = self.rand_next();
+        if roll < cfg.galvanic_reload {
+            let cap = cfg.dyn_cfg.mag_capacity.unwrap_or(0.0);
+            self.ammo_left = (self.ammo_left + 1.0).min(cap);
+        }
+    }
+
     fn before_shot(&mut self, t: f64) {
         self.flare_this_shot = false;
         let cfg = self.cfg;
@@ -3669,6 +3688,7 @@ impl<'a> Session<'a> {
             self.now = shot_t;
             self.cleanup(shot_t);
             self.before_shot(shot_t);
+            let elec_before = self.active_status("Electricity", shot_t) > 0.0;
             self.process_shot(shot_t);
             if self.ended_at.is_some() {
                 return RunResult {
@@ -3678,6 +3698,7 @@ impl<'a> Session<'a> {
                 };
             }
             self.consume_ammo(shot_t);
+            self.galvanic_reload_shot(shot_t, elec_before);
             self.schedule_next_shot(shot_t);
             self.cleanup(shot_t);
             self.observe_buff_stats(shot_t);

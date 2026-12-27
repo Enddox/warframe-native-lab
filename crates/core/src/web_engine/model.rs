@@ -1221,6 +1221,12 @@ pub fn apply_incarnon(
                 evo_rl = rl;
             }
         }
+        // Galvanic Reload: Normal form only; the flag is read by `sim::prepare`.
+        if let Some(ch) = sim::get_truthy_num(&ev3, "galvanicReload") {
+            if !is_inc {
+                set_field_str(&mut e, "galvanicReload", js_num_str(ch));
+            }
+        }
     }
     // EVO4
     if let Some(ev4) = get_perk("evo4", sel[2]) {

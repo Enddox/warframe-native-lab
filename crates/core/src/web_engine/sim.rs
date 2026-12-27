@@ -571,6 +571,9 @@ pub struct PreparedBase {
     pub beam: Option<BeamProfile>,
     pub ammo_base: f64,
     pub no_mag_bonus: bool,
+    /// Galvanic Reload (Incarnon EVO3, Normal form only): chance per shot to restore one round
+    /// into the magazine when the target is affected by Electricity.
+    pub galvanic_reload: f64,
 }
 
 pub fn prepare(entry: &Value, m: &Value, slot: &str) -> PreparedBase {
@@ -623,6 +626,7 @@ pub fn prepare(entry: &Value, m: &Value, slot: &str) -> PreparedBase {
             || name == "Epitaph"
             || name == "Epitaph Prime"
             || attack_name.to_lowercase().contains("incarnon"),
+        galvanic_reload: get_num(entry, "galvanicReload"),
     }
 }
 
@@ -1025,6 +1029,8 @@ pub struct Config {
     pub cc_avg: f64,
     pub ms: f64,
     pub arc_ammo_eff: f64,
+    /// Galvanic Reload chance per shot (0 = not equipped / Incarnon form).
+    pub galvanic_reload: f64,
     pub mods: Vec<Value>,
     pub elem_result: Vec<ElementResult>,
     pub melee: bool,
@@ -1798,6 +1804,42 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         arc_proc_set = Some(ps);
     }
 
+    // Galvanic Reload (Incarnon EVO3, Normal form): each shot has `chance * P(Electricity
+    // active on target)` to restore one round into the magazine (once per shot regardless of
+    // pellets/multishot). More rounds per magazine lower the reload frequency; the higher
+    // effective fire rate in turn raises the Electricity proc rate, so iterate to a fixed point.
+    if base.galvanic_reload > 0.0 {
+        if let (Some(mv), Some(rel)) = (cyc.mag, cyc.reload) {
+            if mv > 0.0 && rate > 0.0 && reload_ok {
+                let dur_e = base_duration("Electricity")
+                    * if duration_scales("Electricity") {
+                        if 1.0 + b.dur != 0.0 { 1.0 + b.dur } else { 1.0 }
+                    } else {
+                        1.0
+                    };
+                let w_e = w[ti("Electricity")];
+                let mut rr = cyc.r;
+                for _ in 0..40 {
+                    let lam_e = rr * p_pellets * p * w_e;
+                    let uptime = if lam_e > 1e-12 && dur_e > 0.0 {
+                        1.0 - (-lam_e * dur_e).exp()
+                    } else {
+                        0.0
+                    };
+                    let restore = (base.galvanic_reload * uptime).clamp(0.0, 0.95);
+                    let shots = (mv / (1.0 - restore)).max(mv);
+                    let eff = shots / (shots / rate + rel);
+                    let diff = (eff - rr).abs();
+                    rr = eff;
+                    cyc.r = eff;
+                    if diff < 1e-11 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     let r = cyc.r;
     let mag = cyc.mag;
     let reload = cyc.reload;
@@ -2269,6 +2311,7 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         cc_avg,
         ms: p_pellets,
         arc_ammo_eff,
+        galvanic_reload: base.galvanic_reload,
         mods: mods.to_vec(),
         elem_result,
         // NOTE: `sim.ts` `configure()` does not return a root `melee` property; `combat.ts`
