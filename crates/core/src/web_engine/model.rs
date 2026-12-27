@@ -53,6 +53,7 @@ use crate::web_engine::sim::{
     self, Config, EvalResult, PreparedBase, TYPES, better, configure, evaluate, get_num, get_str,
     js_round, orderings, prepare,
 };
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -3288,7 +3289,10 @@ where
     let ev_score = |mods: &[Value], env: &Value| -> f64 {
         let mut all: Vec<Value> = fixed.to_vec();
         all.extend(mods.iter().cloned());
-        evaluate_build(base, &all, enemy, env, goal, &opts_json).score
+        // `score_for_goal` returns the exact same objective value as `evaluate_build(...).score`
+        // without building the final full `Config`/`engage` result, which the exhaustive scan
+        // discards anyway (especially noticeable for the shot/pellet goals).
+        score_for_goal(base, &all, enemy, env, goal, &opts_json)
     };
     let heur_score = ev_score(&heur_mods, &json!({}));
     let mut pool: Vec<Value> = heur_mods.clone();
@@ -3299,7 +3303,7 @@ where
         .collect();
     if pool.len() + rest.len() > k as usize {
         let mut ranked: Vec<(Value, f64)> = rest
-            .iter()
+            .par_iter()
             .map(|cand| {
                 let mut best_sc: Option<f64> = None;
                 if heur_mods.len() < slots_free && !conflicts(cand, &heur_mods) {
@@ -3355,38 +3359,59 @@ where
     let mut cancelled = false;
     let t0 = Instant::now();
     let mut last_ui = Duration::ZERO;
+    // Evaluate combinations in parallel batches across all cores (Rayon). The batch is scored
+    // with `par_iter`, collected in the original enumeration order and fed to `consider`
+    // sequentially, so `top`, ties, progress and the final build are identical to a serial scan.
+    let batch_size = (rayon::current_num_threads() * 16).clamp(64, 512);
     loop {
         if is_cancelled() {
             cancelled = true;
             break;
         }
-        let Some(combo) = en.next_combo() else {
-            break;
-        };
-        tested += 1;
-        let sc = ev_score(&combo, &scan_env);
-        consider(&mut top, &combo, sc);
-        if tested % 64 == 0 {
-            let now = t0.elapsed();
-            if now.saturating_sub(last_ui) > Duration::from_millis(150) {
-                last_ui = now;
-                let f = en.fraction();
-                let el = now.as_secs_f64();
-                progress(ExhaustiveProgress {
-                    tested,
-                    fraction: f,
-                    elapsed: el,
-                    eta: if f > 0.002 {
-                        Some(el * (1.0 - f) / f)
-                    } else {
-                        None
-                    },
-                    pool: pool.len(),
-                    lib: lib.len(),
-                    r,
-                    upper,
-                });
+        let mut batch: Vec<Vec<Value>> = Vec::with_capacity(batch_size);
+        while batch.len() < batch_size {
+            match en.next_combo() {
+                Some(combo) => batch.push(combo),
+                None => break,
             }
+        }
+        if batch.is_empty() {
+            break;
+        }
+        let exhausted = batch.len() < batch_size;
+        let scored: Vec<(Vec<Value>, f64)> = batch
+            .into_par_iter()
+            .map(|combo| {
+                let sc = ev_score(&combo, &scan_env);
+                (combo, sc)
+            })
+            .collect();
+        let n = scored.len();
+        for (combo, sc) in scored {
+            consider(&mut top, &combo, sc);
+        }
+        tested += n;
+        let now = t0.elapsed();
+        if exhausted || now.saturating_sub(last_ui) > Duration::from_millis(150) {
+            last_ui = now;
+            // `fraction()` looks at the enumerator state; once it is exhausted it returns 0,
+            // so the final (possibly partial) batch reports completion directly.
+            let f = if exhausted { 1.0 } else { en.fraction() };
+            let el = now.as_secs_f64();
+            progress(ExhaustiveProgress {
+                tested,
+                fraction: f,
+                elapsed: el,
+                eta: if f > 0.002 {
+                    Some(el * (1.0 - f) / f)
+                } else {
+                    None
+                },
+                pool: pool.len(),
+                lib: lib.len(),
+                r,
+                upper,
+            });
         }
     }
     let mut best = State {
