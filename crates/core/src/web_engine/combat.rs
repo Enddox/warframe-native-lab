@@ -3942,6 +3942,66 @@ fn pctl(arr: &[f64], q: f64) -> f64 {
     a[idx]
 }
 
+/// Steady-state samples of `runs` independent `fightSim` runs, evaluated in parallel with Rayon.
+/// Equivalent to `run_fight_sim(cfg, enemy, env, runs, seed).steady_samples` when `trace` is off
+/// and per-run statistics are not needed (Monte Carlo races): the seed of run `k` is
+/// `seed + k * 7919`, samples are returned in run order, and each run executes the exact same
+/// `Session` loop.
+pub fn steady_samples_parallel(
+    cfg: &Config,
+    enemy: &Value,
+    env: &Value,
+    runs: usize,
+    seed: u32,
+) -> Vec<f64> {
+    use rayon::prelude::*;
+    let t_max = env_num_or(env, "T", 60.0);
+    let warmup = {
+        let v = sim::get_num(env, "warmupKills");
+        v.max(0.0).floor()
+    };
+    let shield_mech = env
+        .get("shieldMech")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let per_run: Vec<Option<f64>> = (0..runs)
+        .into_par_iter()
+        .map(|run| {
+            let seed_run = seed.wrapping_add((run as u32).wrapping_mul(7919));
+            let rand = RandSource::Rng(Rng::new(seed_run));
+            let mut s = Session::new(
+                cfg,
+                enemy,
+                SessionOpts {
+                    expected: false,
+                    respawn: true,
+                    t_max,
+                    rand: Some(rand),
+                    trace: None,
+                    stack0: 0.0,
+                    shield_mech,
+                    max_kills: None,
+                    track_stats: false,
+                },
+            );
+            let _r = s.run();
+            let kills = &s.events.kills;
+            if kills.is_empty() {
+                return None;
+            }
+            let w = (warmup).min(0.0_f64.max(kills.len() as f64 - 2.0)) as usize;
+            let mut sum = 0.0;
+            let mut n = 0usize;
+            for i in w..kills.len() {
+                sum += kills[i].t - if i == 0 { 0.0 } else { kills[i - 1].t };
+                n += 1;
+            }
+            if n > 0 { Some(sum / n as f64) } else { None }
+        })
+        .collect();
+    per_run.into_iter().flatten().collect()
+}
+
 pub fn run_fight_sim(
     cfg: &Config,
     enemy: &Value,
@@ -3982,10 +4042,30 @@ pub fn run_fight_sim(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    for run in 0..runs {
+    use rayon::prelude::*;
+    struct RunOut {
+        cumulative: Vec<f64>,
+        kills_len: f64,
+        ttks: Vec<f64>,
+        firsts: Vec<f64>,
+        steady: Option<f64>,
+        proc_totals: Vec<(String, f64)>,
+        shots_fired: f64,
+        crit_hits: f64,
+        hit_count: f64,
+        reload_events: Vec<(f64, f64)>,
+        damage: [f64; 5],
+        buffs: Vec<(&'static str, f64, f64)>,
+        trace: Option<Trace>,
+    }
+    let trace_enabled = env.get("trace") != Some(&Value::Bool(false));
+    // Each run is an independent `Session` with its own RNG seed (`seed + run * 7919`); evaluate
+    // all runs in parallel and fold their outputs sequentially in run order, so the aggregate
+    // values (and floating-point accumulation order) match the serial implementation.
+    let run_one = |run: usize| -> RunOut {
         let seed_run = seed.wrapping_add((run as u32).wrapping_mul(7919));
         let rand = RandSource::Rng(Rng::new(seed_run));
-        let make_trace = if run == 0 && env.get("trace") != Some(&Value::Bool(false)) {
+        let make_trace = if run == 0 && trace_enabled {
             Some(Trace::new(t_max))
         } else {
             None
@@ -4006,8 +4086,7 @@ pub fn run_fight_sim(
             },
         );
         let _r = s.run();
-        let killed_at: Vec<f64> = s.events.kills.iter().map(|k| k.t).collect();
-        let kills = killed_at.clone();
+        let kills: Vec<f64> = s.events.kills.iter().map(|k| k.t).collect();
         let mut cumulative = vec![0.0_f64; bins + 1];
         for kt in &kills {
             let start = kt.ceil() as i64;
@@ -4020,8 +4099,8 @@ pub fn run_fight_sim(
                 sec += 1;
             }
         }
-        kills_at.push(cumulative);
-        total_kills.push(kills.len() as f64);
+        let mut ttks: Vec<f64> = Vec::new();
+        let mut firsts: Vec<f64> = Vec::new();
         for i in 0..kills.len() {
             let prev = if i == 0 { 0.0 } else { kills[i - 1] };
             ttks.push(kills[i] - prev);
@@ -4029,7 +4108,7 @@ pub fn run_fight_sim(
                 firsts.push(kills[i]);
             }
         }
-        let mut run_steady: Option<f64> = None;
+        let mut steady: Option<f64> = None;
         if !kills.is_empty() {
             let w = (warmup).min(0.0_f64.max(kills.len() as f64 - 2.0)) as usize;
             let mut sum = 0.0;
@@ -4039,47 +4118,89 @@ pub fn run_fight_sim(
                 n += 1;
             }
             if n > 0 {
-                run_steady = Some(sum / n as f64);
-                steady_samples.push(sum / n as f64);
+                steady = Some(sum / n as f64);
             }
         }
-        steady_per_run.push(run_steady);
-        for (k, v) in &s.proc_totals {
-            *proc_agg.entry(k.clone()).or_insert(0.0) += *v;
-        }
-        total_shots += s.shots_fired;
-        total_crit += s.crit_hits;
-        total_hits += s.hit_count;
-        for e in &s.events.reloads {
-            total_reload_time += t_max.min(e.end) - t_max.min(e.start);
-        }
-        total_direct += s.damage_totals.get("direct").copied().unwrap_or(0.0);
-        total_dot += s.damage_totals.get("dot").copied().unwrap_or(0.0);
-        total_arcane += s.damage_totals.get("arcane").copied().unwrap_or(0.0);
-        total_magnetic += s.damage_totals.get("magnetic").copied().unwrap_or(0.0);
-        total_blast += s.damage_totals.get("blast").copied().unwrap_or(0.0);
+        let proc_totals: Vec<(String, f64)> =
+            s.proc_totals.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let mut buffs: Vec<(&'static str, f64, f64)> = Vec::new();
         if track_stats {
             for key in BUFF_KEYS {
                 if let Some(e) = s.buff_ext.get(key) {
-                    if let Some(mn) = buff_min.get_mut(key) {
-                        if e.min < *mn {
-                            *mn = e.min;
-                        }
-                    } else {
-                        buff_min.insert(key.to_string(), e.min);
-                    }
-                    if let Some(mx) = buff_max.get_mut(key) {
-                        if e.max > *mx {
-                            *mx = e.max;
-                        }
-                    } else {
-                        buff_max.insert(key.to_string(), e.max);
-                    }
+                    buffs.push((key, e.min, e.max));
                 }
             }
         }
-        if let Some(mut tr) = s.trace.take() {
+        let reload_events: Vec<(f64, f64)> =
+            s.events.reloads.iter().map(|e| (e.start, e.end)).collect();
+        let damage = [
+            s.damage_totals.get("direct").copied().unwrap_or(0.0),
+            s.damage_totals.get("dot").copied().unwrap_or(0.0),
+            s.damage_totals.get("arcane").copied().unwrap_or(0.0),
+            s.damage_totals.get("magnetic").copied().unwrap_or(0.0),
+            s.damage_totals.get("blast").copied().unwrap_or(0.0),
+        ];
+        let mut trace = s.trace.take();
+        if let Some(tr) = trace.as_mut() {
             tr.finalize();
+        }
+        RunOut {
+            cumulative,
+            kills_len: kills.len() as f64,
+            ttks,
+            firsts,
+            steady,
+            proc_totals,
+            shots_fired: s.shots_fired,
+            crit_hits: s.crit_hits,
+            hit_count: s.hit_count,
+            reload_events,
+            damage,
+            buffs,
+            trace,
+        }
+    };
+    let outs: Vec<RunOut> = (0..runs).into_par_iter().map(run_one).collect();
+    for out in outs {
+        kills_at.push(out.cumulative);
+        total_kills.push(out.kills_len);
+        ttks.extend(out.ttks);
+        firsts.extend(out.firsts);
+        if let Some(st) = out.steady {
+            steady_samples.push(st);
+        }
+        steady_per_run.push(out.steady);
+        for (k, v) in &out.proc_totals {
+            *proc_agg.entry(k.clone()).or_insert(0.0) += *v;
+        }
+        total_shots += out.shots_fired;
+        total_crit += out.crit_hits;
+        total_hits += out.hit_count;
+        for (start, end) in &out.reload_events {
+            total_reload_time += t_max.min(*end) - t_max.min(*start);
+        }
+        total_direct += out.damage[0];
+        total_dot += out.damage[1];
+        total_arcane += out.damage[2];
+        total_magnetic += out.damage[3];
+        total_blast += out.damage[4];
+        for (key, mn, mx) in out.buffs {
+            if let Some(cur) = buff_min.get_mut(key) {
+                if mn < *cur {
+                    *cur = mn;
+                }
+            } else {
+                buff_min.insert(key.to_string(), mn);
+            }
+            if let Some(cur) = buff_max.get_mut(key) {
+                if mx > *cur {
+                    *cur = mx;
+                }
+            } else {
+                buff_max.insert(key.to_string(), mx);
+            }
+        }
+        if let Some(tr) = out.trace {
             if !track_stats {
                 for key in BUFF_KEYS {
                     if let Some(arr) = tr.buff_series.get(key) {

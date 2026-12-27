@@ -4,8 +4,9 @@
 //! with common seeds; batches continue on the leader and every statistically close rival until the
 //! gap is larger than the combined standard error (`z = 2.5`) or `maxRuns` is reached.
 
-use crate::web_engine::combat::run_fight_sim;
+use crate::web_engine::combat::steady_samples_parallel;
 use crate::web_engine::sim::Config;
+use rayon::prelude::*;
 use serde_json::{Map, Value};
 
 /// Pick a simulation horizon long enough to observe `min_kills` expected kills, stepped in 60 s
@@ -192,10 +193,11 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
         })
         .collect();
 
-    let add = |i: usize, count: usize, st: &mut Vec<State>, cands: &[McCandidate]| {
-        let b = count.min(max_runs.saturating_sub(st[i].runs));
+    // Evaluate a batch of runs for candidate `i` (pure function of the already-finished run count).
+    let run_batch = |i: usize, count: usize, done_runs: usize| -> (usize, usize, Vec<f64>) {
+        let b = count.min(max_runs.saturating_sub(done_runs));
         if b == 0 {
-            return;
+            return (i, 0, Vec::new());
         }
         let t = cands[i].t.unwrap_or(default_t);
         let mut env = match base_env {
@@ -206,14 +208,24 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
         env.insert("warmupKills".to_string(), Value::from(warmup));
         env.insert("trace".to_string(), Value::Bool(false));
         let env = Value::Object(env);
-        let sim = run_fight_sim(&cands[i].cfg, o.enemy, &env, b, run_seed(seed, st[i].runs));
-        st[i].runs += b;
-        st[i].samples.extend_from_slice(&sim.steady_samples);
+        let samples =
+            steady_samples_parallel(&cands[i].cfg, o.enemy, &env, b, run_seed(seed, done_runs));
+        (i, b, samples)
+    };
+    let apply = |adds: Vec<(usize, usize, Vec<f64>)>, st: &mut Vec<State>| {
+        for (i, b, samples) in adds {
+            st[i].runs += b;
+            st[i].samples.extend_from_slice(&samples);
+        }
     };
 
-    for i in 0..cands.len() {
-        add(i, initial, &mut st, cands);
-    }
+    // Initial batch: candidates in parallel, and each candidate's runs in parallel inside
+    // `steady_samples_parallel`. Results are applied in candidate/run order (same samples).
+    let initial_adds: Vec<(usize, usize, Vec<f64>)> = (0..cands.len())
+        .into_par_iter()
+        .map(|i| run_batch(i, initial, st[i].runs))
+        .collect();
+    apply(initial_adds, &mut st);
 
     for _guard in 0..64 {
         let stats: Vec<McStats> = st.iter().map(|s| stats_of(&s.samples, s.runs)).collect();
@@ -269,9 +281,11 @@ pub fn race_monte_carlo(cands: &[McCandidate], o: &McRaceOptions<'_>) -> Vec<McR
         if to_run.is_empty() {
             break;
         }
-        for i in to_run {
-            add(i, batch, &mut st, cands);
-        }
+        let adds: Vec<(usize, usize, Vec<f64>)> = to_run
+            .par_iter()
+            .map(|&i| run_batch(i, batch, st[i].runs))
+            .collect();
+        apply(adds, &mut st);
     }
 
     let mut out: Vec<McResult> = cands

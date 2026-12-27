@@ -4,7 +4,24 @@
 //! using `serde_json::Value` for the dynamic weapon/mod/opts records.
 
 use serde_json::{Value, json};
-use std::collections::HashSet;
+
+/// Lets hot-path functions accept either owned mods (`&[Value]`) or borrowed mods (`&[&Value]`)
+/// without cloning the JSON objects.
+pub trait ModValue {
+    fn val(&self) -> &Value;
+}
+impl ModValue for Value {
+    #[inline]
+    fn val(&self) -> &Value {
+        self
+    }
+}
+impl ModValue for &Value {
+    #[inline]
+    fn val(&self) -> &Value {
+        *self
+    }
+}
 
 pub const TYPES: [&str; 18] = [
     "Impact",
@@ -647,20 +664,21 @@ pub struct ElementResult {
     pub direct: bool,
 }
 
+fn combo_static(a: &str, b: &str) -> Option<&'static str> {
+    let (x, y) = if a <= b { (a, b) } else { (b, a) };
+    Some(match (x, y) {
+        ("Cold", "Heat") => "Blast",
+        ("Electricity", "Heat") => "Radiation",
+        ("Heat", "Toxin") => "Gas",
+        ("Cold", "Electricity") => "Magnetic",
+        ("Cold", "Toxin") => "Viral",
+        ("Electricity", "Toxin") => "Corrosive",
+        _ => return None,
+    })
+}
+
 fn combo_name(a: &str, b: &str) -> String {
-    let mut pair = [a.to_string(), b.to_string()];
-    pair.sort();
-    let key = format!("{}+{}", pair[0], pair[1]);
-    match key.as_str() {
-        "Cold+Heat" => "Blast",
-        "Electricity+Heat" => "Radiation",
-        "Heat+Toxin" => "Gas",
-        "Cold+Electricity" => "Magnetic",
-        "Cold+Toxin" => "Viral",
-        "Electricity+Toxin" => "Corrosive",
-        _ => a,
-    }
-    .to_string()
+    combo_static(a, b).unwrap_or(a).to_string()
 }
 
 pub fn element_outcome(
@@ -709,8 +727,9 @@ pub fn element_outcome(
     res
 }
 
-pub fn pick_tau_phys(mods: &[Value], base: &PreparedBase) -> Option<&'static str> {
+pub fn pick_tau_phys<M: ModValue>(mods: &[M], base: &PreparedBase) -> Option<&'static str> {
     for m in mods {
+        let m = m.val();
         for k in PHYS {
             let key = k.to_lowercase();
             let v = match m.get(&key) {
@@ -925,9 +944,9 @@ pub struct DynConfig {
     pub flare_expected: f64,
 }
 
-fn galv_rule_for(mods: &[Value], rules: &[(&str, f64, f64, f64)]) -> Option<GalvRule> {
+fn galv_rule_for<M: ModValue>(mods: &[M], rules: &[(&str, f64, f64, f64)]) -> Option<GalvRule> {
     for m in mods {
-        let name = get_str(m, "name").unwrap_or("");
+        let name = get_str(m.val(), "name").unwrap_or("");
         for (n, max, per, dur) in rules {
             if name == *n {
                 return Some(GalvRule {
@@ -941,10 +960,10 @@ fn galv_rule_for(mods: &[Value], rules: &[(&str, f64, f64, f64)]) -> Option<Galv
     None
 }
 
-fn galv_rule_sum(mods: &[Value], rules: &[(&str, f64, f64, f64)]) -> f64 {
+fn galv_rule_sum<M: ModValue>(mods: &[M], rules: &[(&str, f64, f64, f64)]) -> f64 {
     let mut full = 0.0;
     for m in mods {
-        let name = get_str(m, "name").unwrap_or("");
+        let name = get_str(m.val(), "name").unwrap_or("");
         for (n, max, per, _dur) in rules {
             if name == *n {
                 full += max * per;
@@ -1168,7 +1187,31 @@ pub fn tau_mult_at(cfg: &Config, t: f64) -> f64 {
 }
 
 /* ---------- configuration ---------- */
+
+/// Standard configure: stores the mods in `Config.mods` (needed by `buff_report`/display paths).
 pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
+    configure_impl(base, mods, opts, true)
+}
+
+/// Configure from borrowed mods, storing the mod list in `Config` (used by `evaluate_build` and
+/// other paths whose `Config` is kept for the final result).
+pub(crate) fn configure_refs(base: &PreparedBase, mods: &[&Value], opts: &Value) -> Config {
+    configure_impl(base, mods, opts, true)
+}
+
+/// Configure for scoring only: identical `Config` values, but skips cloning the mod list into
+/// `Config.mods` (the exhaustive/optimizer scoring paths discard the `Config` after `engage` or
+/// `shot_damage_*`).
+pub(crate) fn configure_score(base: &PreparedBase, mods: &[&Value], opts: &Value) -> Config {
+    configure_impl(base, mods, opts, false)
+}
+
+fn configure_impl<M: ModValue>(
+    base: &PreparedBase,
+    mods: &[M],
+    opts: &Value,
+    keep_mods: bool,
+) -> Config {
     let mut b = BStats::default();
     let mut els: Vec<(String, f64)> = Vec::new();
     let mut direct: Vec<(String, f64)> = Vec::new();
@@ -1181,19 +1224,20 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
     let mut tau_sum = 0.0;
     let kin_n = mods
         .iter()
-        .filter(|m| get_str(m, "set") == Some("Kinbound"))
+        .filter(|m| get_str(m.val(), "set") == Some("Kinbound"))
         .count();
     let sac_n = mods
         .iter()
-        .filter(|m| get_str(m, "set") == Some("Sacrificial"))
+        .filter(|m| get_str(m.val(), "set") == Some("Sacrificial"))
         .count();
     let glad_n = mods
         .iter()
-        .filter(|m| get_str(m, "set") == Some("Gladiator"))
+        .filter(|m| get_str(m.val(), "set") == Some("Gladiator"))
         .count();
     let opts_faction = get_str(opts, "faction");
 
     for m in mods {
+        let m = m.val();
         let set = get_str(m, "set");
         let kin2 = set == Some("Kinbound") && kin_n >= 2;
         let sac2 = set == Some("Sacrificial") && sac_n >= 2;
@@ -2312,7 +2356,11 @@ pub fn configure(base: &PreparedBase, mods: &[Value], opts: &Value) -> Config {
         ms: p_pellets,
         arc_ammo_eff,
         galvanic_reload: base.galvanic_reload,
-        mods: mods.to_vec(),
+        mods: if keep_mods {
+            mods.iter().map(|m| m.val().clone()).collect()
+        } else {
+            Vec::new()
+        },
         elem_result,
         // NOTE: `sim.ts` `configure()` does not return a root `melee` property; `combat.ts`
         // reads `cfg.melee` (undefined/falsy) while the real flag lives in `cfg.dyn.melee`.
@@ -2712,11 +2760,6 @@ pub fn profile(cfg: &Config, env: &Value, seconds: usize) -> Vec<f64> {
 }
 
 /* ---------- orderings ---------- */
-fn is_pair_mod(m: &Value) -> bool {
-    get_truthy_num(m, "elem").is_some()
-        && PRIMARY.contains(&get_str(m, "element").unwrap_or("Heat"))
-}
-
 fn has_phys_mod(m: &Value) -> bool {
     get_truthy_num(m, "impact").is_some()
         || get_truthy_num(m, "puncture").is_some()
@@ -2727,49 +2770,122 @@ fn to_fixed4(x: f64) -> String {
     format!("{:.4}", x)
 }
 
-pub fn orderings(mods: &[Value], base: Option<&PreparedBase>) -> Vec<Vec<Value>> {
-    let pairs: Vec<usize> = mods
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| is_pair_mod(m))
-        .map(|(i, _)| i)
-        .collect();
-    let non_pairs: Vec<usize> = mods
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| !is_pair_mod(m))
-        .map(|(i, _)| i)
-        .collect();
+fn pick_tau_phys_idx<M: ModValue>(
+    mods: &[M],
+    idxs: &[usize],
+    base: &PreparedBase,
+) -> Option<&'static str> {
+    for &i in idxs {
+        let m = mods[i].val();
+        for k in PHYS {
+            let key = k.to_lowercase();
+            let v = match m.get(&key) {
+                Some(Value::Number(n)) => n.as_f64(),
+                _ => None,
+            };
+            if let Some(v) = v {
+                if v != 0.0 && base.share[ti(k)] > 0.0 {
+                    return Some(k);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Element-combination signature for an ordering of pair mods (by type index) plus the weapon's
+/// native primary elements. Mirrors `format!("{}:{}", r.type_, to_fixed4(r.bonus))` after
+/// `element_outcome` + sort, without allocating intermediate `ElementAmount`/`ElementResult`s.
+fn ordering_sig(pair_els: &[(usize, f64)], nat_idx: &[usize]) -> String {
+    let mut order: Vec<usize> = Vec::with_capacity(8);
+    let mut bon = [0.0_f64; 18];
+    for &(idx, bonus) in pair_els {
+        if !order.contains(&idx) {
+            order.push(idx);
+        }
+        bon[idx] += bonus;
+    }
+    for &idx in nat_idx {
+        if !order.contains(&idx) {
+            order.push(idx);
+        }
+    }
+    let mut parts: Vec<(&'static str, String)> = Vec::with_capacity((order.len() + 1) / 2);
+    let mut i = 0;
+    while i < order.len() {
+        if i + 1 < order.len() {
+            let a = TYPES[order[i]];
+            let c = TYPES[order[i + 1]];
+            let ty = combo_static(a, c).unwrap_or(a);
+            parts.push((ty, to_fixed4(bon[order[i]] + bon[order[i + 1]])));
+        } else {
+            let idx = order[i];
+            parts.push((TYPES[idx], to_fixed4(bon[idx])));
+        }
+        i += 2;
+    }
+    parts.sort();
+    let mut out = String::new();
+    for (i, (ty, bonus)) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        out.push_str(ty);
+        out.push(':');
+        out.push_str(bonus);
+    }
+    out
+}
+
+/// Orderings of `mods` as index permutations (same order and deduplication as [`orderings`]),
+/// without cloning any `Value`.
+pub(crate) fn ordering_indices<M: ModValue>(
+    mods: &[M],
+    base: Option<&PreparedBase>,
+) -> Vec<Vec<usize>> {
+    let n = mods.len();
+    let mut pairs: Vec<usize> = Vec::new();
+    let mut non_pairs: Vec<usize> = Vec::new();
+    let mut p_mods: Vec<usize> = Vec::new();
+    let mut has_tau = false;
+    // Per-index pair data: (element type index, elem bonus).
+    let mut pair_info: Vec<Option<(usize, f64)>> = vec![None; n];
+    for (i, m) in mods.iter().enumerate() {
+        let m = m.val();
+        let elem = get_truthy_num(m, "elem");
+        let el = get_str(m, "element");
+        let is_pair = elem.is_some() && PRIMARY.contains(&el.unwrap_or("Heat"));
+        if is_pair {
+            pairs.push(i);
+            let el_name = el.unwrap_or("Heat");
+            pair_info[i] = Some((ti(el_name), elem.unwrap_or(0.0)));
+        } else {
+            non_pairs.push(i);
+        }
+        if elem.is_some() && el == Some("Tau") {
+            has_tau = true;
+        }
+        if has_phys_mod(m) {
+            p_mods.push(i);
+        }
+    }
     let k = pairs.len();
-    let has_tau = mods
-        .iter()
-        .any(|m| get_truthy_num(m, "elem").is_some() && get_str(m, "element") == Some("Tau"));
-    let p_mods: Vec<usize> = mods
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| has_phys_mod(m))
-        .map(|(i, _)| i)
-        .collect();
     let needs_tau = base.is_some() && has_tau && !p_mods.is_empty();
     if k < 2 && !needs_tau {
-        return vec![mods.to_vec()];
+        return vec![(0..n).collect()];
     }
-    let nat: Vec<ElementAmount> = match base {
+    let nat_idx: Vec<usize> = match base {
         Some(bs) => PRIMARY
             .iter()
             .filter(|x| bs.share[ti(x)] > 0.0)
-            .map(|x| ElementAmount {
-                el: (*x).to_string(),
-                amt: 1.0,
-                bonus: 0.0,
-            })
+            .map(|x| ti(x))
             .collect(),
         None => Vec::new(),
     };
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut res: Vec<Vec<Value>> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut res: Vec<Vec<usize>> = Vec::new();
     let element_orders: Vec<Vec<usize>> = if k < 2 {
-        vec![(0..mods.len()).collect()]
+        vec![(0..n).collect()]
     } else {
         let mut out: Vec<Vec<usize>> = Vec::new();
         fn perm(
@@ -2779,8 +2895,9 @@ pub fn orderings(mods: &[Value], base: Option<&PreparedBase>) -> Vec<Vec<Value>>
             out: &mut Vec<Vec<usize>>,
         ) {
             if rest.is_empty() {
-                let mut v = non_pairs.to_vec();
-                v.extend(arr.iter().copied());
+                let mut v = Vec::with_capacity(non_pairs.len() + arr.len());
+                v.extend_from_slice(non_pairs);
+                v.extend_from_slice(arr);
                 out.push(v);
                 return;
             }
@@ -2798,65 +2915,57 @@ pub fn orderings(mods: &[Value], base: Option<&PreparedBase>) -> Vec<Vec<Value>>
         out
     };
 
+    let mut pair_els: Vec<(usize, f64)> = Vec::with_capacity(k);
     for ord in element_orders {
-        let e_order: Vec<usize> = ord
-            .iter()
-            .copied()
-            .filter(|i| is_pair_mod(&mods[*i]))
-            .collect();
-        let mod_els: Vec<ElementAmount> = e_order
-            .iter()
-            .map(|i| ElementAmount {
-                el: get_str(&mods[*i], "element").unwrap_or("Heat").to_string(),
-                amt: 1.0,
-                bonus: get_num(&mods[*i], "elem"),
-            })
-            .collect();
-        let mut elem_parts: Vec<String> = element_outcome(&mod_els, &nat)
-            .iter()
-            .map(|r| format!("{}:{}", r.type_, to_fixed4(r.bonus)))
-            .collect();
-        elem_parts.sort();
-        let elem_sig = elem_parts.join("|");
+        pair_els.clear();
+        for &i in &ord {
+            if let Some(info) = pair_info[i] {
+                pair_els.push(info);
+            }
+        }
+        let elem_sig = ordering_sig(&pair_els, &nat_idx);
         if !needs_tau {
-            let sig = elem_sig;
-            let vals: Vec<Value> = ord.iter().map(|i| mods[*i].clone()).collect();
-            if seen.insert(sig) {
-                res.push(vals);
+            if !seen.iter().any(|s| s == &elem_sig) {
+                seen.push(elem_sig);
+                res.push(ord);
             }
             continue;
         }
-        let mut variants: Vec<Vec<usize>> = vec![ord.clone()];
+        let mut variants: Vec<Vec<usize>> = Vec::with_capacity(1 + p_mods.len());
+        variants.push(ord);
         for pm in &p_mods {
-            let idx = match ord.iter().position(|i| i == pm) {
-                Some(i) => i,
-                None => continue,
-            };
-            let mut rest: Vec<usize> = ord.iter().copied().filter(|i| i != pm).collect();
+            if !variants[0].contains(pm) {
+                continue;
+            }
+            let mut rest: Vec<usize> = variants[0].iter().copied().filter(|i| i != pm).collect();
             let at = rest
                 .iter()
-                .position(|i| has_phys_mod(&mods[*i]))
+                .position(|i| has_phys_mod(mods[*i].val()))
                 .unwrap_or(rest.len());
             rest.insert(at, *pm);
-            let _ = idx;
             variants.push(rest);
         }
         for v in variants {
             let pair_type = match base {
-                Some(bs) => {
-                    let vmods: Vec<Value> = v.iter().map(|i| mods[*i].clone()).collect();
-                    pick_tau_phys(&vmods, bs).unwrap_or("none").to_string()
-                }
-                None => "none".to_string(),
+                Some(bs) => pick_tau_phys_idx(mods, &v, bs).unwrap_or("none"),
+                None => "none",
             };
             let sig = format!("{}|tau:{}", elem_sig, pair_type);
-            let vals: Vec<Value> = v.iter().map(|i| mods[*i].clone()).collect();
-            if seen.insert(sig) {
-                res.push(vals);
+            if !seen.iter().any(|s| s == &sig) {
+                seen.push(sig);
+                res.push(v);
             }
         }
     }
     res
+}
+
+/// Public compatibility wrapper: element orderings as cloned mod vectors.
+pub fn orderings(mods: &[Value], base: Option<&PreparedBase>) -> Vec<Vec<Value>> {
+    ordering_indices(mods, base)
+        .into_iter()
+        .map(|ord| ord.into_iter().map(|i| mods[i].clone()).collect())
+        .collect()
 }
 
 pub fn score_of(ev: &EvalResult) -> [f64; 1] {

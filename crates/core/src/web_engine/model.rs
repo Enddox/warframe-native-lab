@@ -50,8 +50,8 @@ use crate::web_engine::precision::{
     McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
 };
 use crate::web_engine::sim::{
-    self, Config, EvalResult, PreparedBase, TYPES, better, configure, evaluate, get_num, get_str,
-    js_round, orderings, prepare,
+    self, Config, EvalResult, ModValue, PreparedBase, TYPES, better, configure, configure_refs,
+    configure_score, evaluate, get_num, get_str, js_round, ordering_indices, prepare,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -2231,9 +2231,28 @@ fn configure_cold(base: &PreparedBase, ord: &[Value], o2: &Value) -> Config {
     configure(base, &cold, &copts)
 }
 
+fn cold_mod_cow(m: &Value) -> std::borrow::Cow<'_, Value> {
+    if m.get("conditional").and_then(Value::as_bool) != Some(true) {
+        std::borrow::Cow::Borrowed(m)
+    } else {
+        std::borrow::Cow::Owned(cold_mod(m))
+    }
+}
+
+fn configure_cold_refs(base: &PreparedBase, ord: &[&Value], o2: &Value, keep_mods: bool) -> Config {
+    let cold: Vec<std::borrow::Cow<'_, Value>> = ord.iter().map(|m| cold_mod_cow(m)).collect();
+    let refs: Vec<&Value> = cold.iter().map(|c| c.as_ref()).collect();
+    let copts = cold_opts(o2);
+    if keep_mods {
+        configure_refs(base, &refs, &copts)
+    } else {
+        configure_score(base, &refs, &copts)
+    }
+}
+
 fn score_ordering(
     base: &PreparedBase,
-    ord: &[Value],
+    ord: &[&Value],
     enemy: &Value,
     env: &Value,
     kind: GoalKind,
@@ -2241,30 +2260,57 @@ fn score_ordering(
 ) -> f64 {
     match kind {
         GoalKind::Ttk => {
-            let cfg = configure(base, ord, o2);
+            let cfg = configure_score(base, ord, o2);
             engage(&cfg, enemy, env).rate
         }
         GoalKind::TtkDirect => {
-            let cfg = configure(base, ord, o2);
+            let cfg = configure_score(base, ord, o2);
             engage_direct(&cfg, enemy, env).rate
         }
         GoalKind::ShotFull => {
-            let cfg = configure(base, ord, o2);
+            let cfg = configure_score(base, ord, o2);
             shot_damage_full(&cfg, enemy).effective(enemy)
         }
         GoalKind::PelletFull => {
-            let cfg = configure(base, ord, o2);
+            let cfg = configure_score(base, ord, o2);
             shot_damage_pellet(&cfg, enemy).effective(enemy)
         }
         GoalKind::ShotCold => {
-            let cfg = configure_cold(base, ord, o2);
+            let cfg = configure_cold_refs(base, ord, o2, false);
             shot_damage_cold(&cfg, enemy).effective(enemy)
         }
         GoalKind::PelletCold => {
-            let cfg = configure_cold(base, ord, o2);
+            let cfg = configure_cold_refs(base, ord, o2, false);
             shot_damage_pellet_cold(&cfg, enemy).effective(enemy)
         }
     }
+}
+
+/// Objective value of a fixed set of mods for any goal (best element ordering), reusing a
+/// precomputed `opts_with_enemy` object. Accepts owned mods or references (`&Value`).
+pub(crate) fn score_for_goal_refs<M: ModValue>(
+    base: &PreparedBase,
+    mods: &[M],
+    enemy: &Value,
+    env: &Value,
+    kind: GoalKind,
+    o2: &Value,
+) -> f64 {
+    let mut best: Option<f64> = None;
+    let mut refs: Vec<&Value> = Vec::with_capacity(mods.len());
+    for ord in ordering_indices(mods, Some(base)) {
+        refs.clear();
+        refs.extend(ord.iter().map(|&i| mods[i].val()));
+        let sc = score_ordering(base, &refs, enemy, env, kind, o2);
+        let is_better = match best {
+            None => true,
+            Some(b) => better_rate(sc, b),
+        };
+        if is_better {
+            best = Some(sc);
+        }
+    }
+    best.unwrap_or(0.0)
 }
 
 /// Objective value of a fixed set of mods for any goal (best element ordering). For TTK it is
@@ -2279,19 +2325,7 @@ pub fn score_for_goal(
     opts: &Value,
 ) -> f64 {
     let o2 = opts_with_enemy(opts, enemy);
-    let kind = goal_kind(goal);
-    let mut best: Option<f64> = None;
-    for ord in orderings(mods, Some(base)) {
-        let sc = score_ordering(base, &ord, enemy, env, kind, &o2);
-        let is_better = match best {
-            None => true,
-            Some(b) => better_rate(sc, b),
-        };
-        if is_better {
-            best = Some(sc);
-        }
-    }
-    best.unwrap_or(0.0)
+    score_for_goal_refs(base, mods, enemy, env, goal_kind(goal), &o2)
 }
 
 /// Direct damage of one trigger pull (or one pellet with `GOAL_PELLET`) for a fixed set of mods
@@ -2309,22 +2343,25 @@ pub fn evaluate_shot(
     let kind = goal_kind(goal);
     let mut best: Option<ShotDamage> = None;
     let mut best_score = f64::NEG_INFINITY;
-    for ord in orderings(mods, Some(base)) {
+    let mut refs: Vec<&Value> = Vec::with_capacity(mods.len());
+    for ord in ordering_indices(mods, Some(base)) {
+        refs.clear();
+        refs.extend(ord.iter().map(|&i| &mods[i]));
         let d = match kind {
             GoalKind::ShotCold => {
-                let cfg = configure_cold(base, &ord, &o2);
+                let cfg = configure_cold_refs(base, &refs, &o2, false);
                 shot_damage_cold(&cfg, enemy)
             }
             GoalKind::PelletFull => {
-                let cfg = configure(base, &ord, &o2);
+                let cfg = configure_score(base, &refs, &o2);
                 shot_damage_pellet(&cfg, enemy)
             }
             GoalKind::PelletCold => {
-                let cfg = configure_cold(base, &ord, &o2);
+                let cfg = configure_cold_refs(base, &refs, &o2, false);
                 shot_damage_pellet_cold(&cfg, enemy)
             }
             _ => {
-                let cfg = configure(base, &ord, &o2);
+                let cfg = configure_score(base, &refs, &o2);
                 shot_damage_full(&cfg, enemy)
             }
         };
@@ -2353,11 +2390,20 @@ pub fn evaluate_build(
 ) -> BestBuild {
     let o2 = opts_with_enemy(opts, enemy);
     let kind = goal_kind(goal);
+    let mut refs: Vec<&Value> = Vec::with_capacity(mods.len());
     if kind == GoalKind::Ttk || kind == GoalKind::TtkDirect {
         let direct = kind == GoalKind::TtkDirect;
-        let mut best: Option<BestBuild> = None;
-        for ord in orderings(mods, Some(base)) {
-            let cfg = configure(base, &ord, &o2);
+        // (cfg, ev, score, ordering indices)
+        let mut best: Option<(
+            Config,
+            crate::web_engine::fight::EngageResult,
+            f64,
+            Vec<usize>,
+        )> = None;
+        for ord in ordering_indices(mods, Some(base)) {
+            refs.clear();
+            refs.extend(ord.iter().map(|&i| &mods[i]));
+            let cfg = configure_score(base, &refs, &o2);
             let ev = if direct {
                 engage_direct(&cfg, enemy, env)
             } else {
@@ -2366,36 +2412,44 @@ pub fn evaluate_build(
             let sc = ev.rate;
             let is_better = match &best {
                 None => true,
-                Some(b) => better_rate(sc, b.score),
+                Some(b) => better_rate(sc, b.2),
             };
             if is_better {
-                best = Some(BestBuild {
-                    cfg,
-                    ev,
-                    score: sc,
-                    mods: ord,
-                });
+                best = Some((cfg, ev, sc, ord));
             }
         }
-        return best.unwrap_or_else(|| {
-            let cfg = configure(base, mods, &o2);
-            let ev = if direct {
-                engage_direct(&cfg, enemy, env)
-            } else {
-                engage(&cfg, enemy, env)
-            };
-            let sc = ev.rate;
-            BestBuild {
+        if let Some((mut cfg, ev, score, ord)) = best {
+            let mods_owned: Vec<Value> = ord.iter().map(|&i| mods[i].clone()).collect();
+            cfg.mods = mods_owned.clone();
+            return BestBuild {
                 cfg,
                 ev,
-                score: sc,
-                mods: mods.to_vec(),
-            }
-        });
+                score,
+                mods: mods_owned,
+            };
+        }
+        refs.clear();
+        refs.extend(mods.iter());
+        let mut cfg = configure_score(base, &refs, &o2);
+        cfg.mods = mods.to_vec();
+        let ev = if direct {
+            engage_direct(&cfg, enemy, env)
+        } else {
+            engage(&cfg, enemy, env)
+        };
+        let sc = ev.rate;
+        return BestBuild {
+            cfg,
+            ev,
+            score: sc,
+            mods: mods.to_vec(),
+        };
     }
-    let mut best: Option<(f64, Vec<Value>)> = None;
-    for ord in orderings(mods, Some(base)) {
-        let sc = score_ordering(base, &ord, enemy, env, kind, &o2);
+    let mut best: Option<(f64, Vec<usize>)> = None;
+    for ord in ordering_indices(mods, Some(base)) {
+        refs.clear();
+        refs.extend(ord.iter().map(|&i| &mods[i]));
+        let sc = score_ordering(base, &refs, enemy, env, kind, &o2);
         let is_better = match &best {
             None => true,
             Some((b, _)) => better_rate(sc, *b),
@@ -2404,14 +2458,20 @@ pub fn evaluate_build(
             best = Some((sc, ord));
         }
     }
-    let (score, ord) = best.unwrap_or_else(|| (0.0, mods.to_vec()));
-    let cfg = configure(base, &ord, &o2);
+    let (score, ord) = best.unwrap_or_else(|| (0.0, (0..mods.len()).collect()));
+    refs.clear();
+    refs.extend(ord.iter().map(|&i| &mods[i]));
+    let mods_owned: Vec<Value> = ord.iter().map(|&i| mods[i].clone()).collect();
+    let mut cfg = configure_refs(base, &refs, &o2);
+    if cfg.mods.is_empty() && !mods_owned.is_empty() {
+        cfg.mods = mods_owned.clone();
+    }
     let ev = engage(&cfg, enemy, env);
     BestBuild {
         cfg,
         ev,
         score,
-        mods: ord,
+        mods: mods_owned,
     }
 }
 
@@ -2570,9 +2630,6 @@ impl OrderedStates {
             vals: Vec::new(),
         }
     }
-    fn has(&self, k: &str) -> bool {
-        self.index.contains_key(k)
-    }
     fn set(&mut self, k: String, st: State) {
         if let Some(&i) = self.index.get(&k) {
             self.vals[i] = st;
@@ -2598,104 +2655,60 @@ struct DiscEntry {
 
 struct Optimizer<'a> {
     fixed: &'a [Value],
-    env: Value,
+    env_fine: Value,
+    env_coarse: Value,
     base: &'a PreparedBase,
     enemy: &'a Value,
-    goal: &'a str,
+    kind: GoalKind,
     opts_json: &'a Value,
+    /// Cached `opts_with_enemy(opts_json, enemy)` for scoring.
+    o2: Value,
     max_el: usize,
     slots_free: usize,
     lib_pool: Vec<Value>,
-    ctx_t: f64,
-    memo_coarse: HashMap<String, f64>,
-    memo_fine: HashMap<String, f64>,
-    memo_discrete: HashMap<String, Vec<DiscEntry>>,
 }
 
 impl<'a> Optimizer<'a> {
-    fn key_of(&self, mods: &[Value]) -> String {
-        let mut names: Vec<String> = Vec::with_capacity(self.fixed.len() + mods.len());
-        for m in self.fixed {
-            names.push(mod_name(m).to_string());
-        }
-        for m in mods {
-            names.push(mod_name(m).to_string());
-        }
-        names.sort();
-        names.join("\u{0001}")
-    }
-
     fn dedupe_key(mods: &[Value]) -> String {
         let mut names: Vec<&str> = mods.iter().map(mod_name).collect();
         names.sort();
         names.join("\u{0001}")
     }
 
-    fn eval_score(&mut self, mods: &[Value], coarse: bool) -> f64 {
-        let key = format!(
-            "{}\u{0001}{}",
-            if coarse { "c" } else { "f" },
-            self.key_of(mods)
-        );
-        let memo = if coarse {
-            &mut self.memo_coarse
+    /// Pure score of `mods` (+ fixed) without memoization, safe to call in parallel.
+    fn score_direct(&self, mods: &[Value], coarse: bool) -> f64 {
+        let mut refs: Vec<&Value> = Vec::with_capacity(self.fixed.len() + mods.len());
+        refs.extend(self.fixed.iter());
+        refs.extend(mods.iter());
+        let env = if coarse {
+            &self.env_coarse
         } else {
-            &mut self.memo_fine
+            &self.env_fine
         };
-        if let Some(hit) = memo.get(&key) {
-            return *hit;
-        }
-        let run_env = if coarse {
-            let mut env = self.env.clone();
-            if let Some(o) = env.as_object_mut() {
-                o.insert("T".to_string(), Value::from(self.ctx_t));
-                o.insert("coarse".to_string(), Value::Bool(true));
-            }
-            env
-        } else {
-            self.env.clone()
-        };
-        let mut all: Vec<Value> = self.fixed.to_vec();
-        all.extend(mods.iter().cloned());
-        let sc = score_for_goal(
-            self.base,
-            &all,
-            self.enemy,
-            &run_env,
-            self.goal,
-            self.opts_json,
-        );
-        let memo = if coarse {
-            &mut self.memo_coarse
-        } else {
-            &mut self.memo_fine
-        };
-        memo.insert(key, sc);
-        sc
+        score_for_goal_refs(self.base, &refs, self.enemy, env, self.kind, &self.o2)
     }
 
-    fn score(&mut self, mods: &[Value]) -> f64 {
-        self.eval_score(mods, false)
-    }
-
-    fn score_coarse(&mut self, mods: &[Value]) -> f64 {
-        self.eval_score(mods, true)
-    }
-
-    fn expand_beam(&mut self, seed: &[Value], width: usize, target: usize) -> Vec<State> {
+    fn expand_beam(&self, seed: &[Value], width: usize, target: usize) -> Vec<State> {
         let mut beam: Vec<State> = vec![State {
             mods: seed.to_vec(),
-            score: self.score(seed),
+            score: self.score_direct(seed, false),
         }];
-        let pool = self.lib_pool.clone();
         while !beam.is_empty() && beam[0].mods.len() < target {
             let mut next = OrderedStates::new();
-            for st in std::mem::take(&mut beam) {
+            // States already at the target length are carried over untouched (later duplicates
+            // overwrite earlier ones, as in the sequential `next.set` loop).
+            for st in &beam {
                 if st.mods.len() >= target {
-                    next.set(Self::dedupe_key(&st.mods), st);
+                    next.set(Self::dedupe_key(&st.mods), st.clone());
+                }
+            }
+            let mut seen: HashSet<String> = next.index.keys().cloned().collect();
+            let mut cand_mods: Vec<Vec<Value>> = Vec::new();
+            for st in &beam {
+                if st.mods.len() >= target {
                     continue;
                 }
-                for cand in &pool {
+                for cand in &self.lib_pool {
                     if st.mods.iter().any(|x| mod_name(x) == mod_name(cand))
                         || conflicts(cand, &st.mods)
                     {
@@ -2707,12 +2720,23 @@ impl<'a> Optimizer<'a> {
                     let mut mods = st.mods.clone();
                     mods.push(cand.clone());
                     let k = Self::dedupe_key(&mods);
-                    if next.has(&k) {
+                    if seen.contains(&k) {
                         continue;
                     }
-                    let sc = self.score(&mods);
-                    next.set(k, State { mods, score: sc });
+                    seen.insert(k);
+                    cand_mods.push(mods);
                 }
+            }
+            let scored: Vec<(Vec<Value>, f64)> = cand_mods
+                .into_par_iter()
+                .map(|mods| {
+                    let sc = self.score_direct(&mods, false);
+                    (mods, sc)
+                })
+                .collect();
+            for (mods, sc) in scored {
+                let k = Self::dedupe_key(&mods);
+                next.set(k, State { mods, score: sc });
             }
             if next.vals.is_empty() {
                 break;
@@ -2724,7 +2748,7 @@ impl<'a> Optimizer<'a> {
         beam
     }
 
-    fn polish(&mut self, input: &[Value], cur: f64) -> State {
+    fn polish(&self, input: &[Value], cur: f64) -> State {
         let mut chosen = input.to_vec();
         let mut cur_score = cur;
         for _round in 0..4 {
@@ -2733,8 +2757,7 @@ impl<'a> Optimizer<'a> {
                 let mut best_swap: Option<Value> = None;
                 let mut swap_score = cur_score;
                 let ignore_name = mod_name(&chosen[i]).to_string();
-                let pool = self.lib_pool.clone();
-                for cand in &pool {
+                for cand in &self.lib_pool {
                     if chosen.iter().any(|x| mod_name(x) == mod_name(cand)) {
                         continue;
                     }
@@ -2746,7 +2769,7 @@ impl<'a> Optimizer<'a> {
                     if elem_count(&trial) > self.max_el {
                         continue;
                     }
-                    let sc2 = self.score(&trial);
+                    let sc2 = self.score_direct(&trial, false);
                     if better_rate(sc2, swap_score) {
                         best_swap = Some(cand.clone());
                         swap_score = sc2;
@@ -2778,7 +2801,7 @@ impl<'a> Optimizer<'a> {
         }
     }
 
-    fn pair_polish(&mut self, input: &[Value], cur: f64) -> State {
+    fn pair_polish(&self, input: &[Value], cur: f64) -> State {
         let mut chosen = input.to_vec();
         let mut best = cur;
         for _round in 0..2 {
@@ -2812,32 +2835,32 @@ impl<'a> Optimizer<'a> {
         }
     }
 
-    fn discrete_entries(&mut self, mods: &[Value]) -> Vec<DiscEntry> {
-        let key = self.key_of(mods);
-        if let Some(hit) = self.memo_discrete.get(&key) {
-            return hit.clone();
-        }
-        let mut screen_env = self.env.clone();
+    /// Deterministic multi-kill screen (`engage_discrete`) for one candidate, as a pure function
+    /// so `optimize` can screen all finalists in parallel.
+    fn discrete_entries(&self, mods: &[Value]) -> Vec<DiscEntry> {
+        let mut screen_env = self.env_fine.clone();
         if let Some(o) = screen_env.as_object_mut() {
             o.insert("maxKills".to_string(), Value::from(10.0));
             o.insert("warmupKills".to_string(), Value::from(5.0));
         }
-        let mut combined = self.fixed.to_vec();
-        combined.extend(mods.iter().cloned());
+        let mut combined: Vec<&Value> = Vec::with_capacity(self.fixed.len() + mods.len());
+        combined.extend(self.fixed.iter());
+        combined.extend(mods.iter());
         let mut entries: Vec<DiscEntry> = Vec::new();
-        for ord in orderings(&combined, Some(self.base)) {
-            let cfg = configure(self.base, &ord, self.opts_json);
+        for ord in ordering_indices(&combined, Some(self.base)) {
+            let refs: Vec<&Value> = ord.iter().map(|&i| combined[i]).collect();
+            let cfg = configure_score(self.base, &refs, self.opts_json);
             let ev = engage_discrete(&cfg, self.enemy, &screen_env);
             let score = ev.rate;
+            let ord_vals: Vec<Value> = ord.iter().map(|&i| combined[i].clone()).collect();
             entries.push(DiscEntry {
-                ord,
+                ord: ord_vals,
                 cfg,
                 ev,
                 score,
             });
         }
         entries.sort_by(|a, b| cmp_rate(a.score, b.score));
-        self.memo_discrete.insert(key, entries.clone());
         entries
     }
 }
@@ -2870,20 +2893,25 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         .cloned()
         .collect();
     let opts_json = ctx.opts.to_json();
-    let mut opt = Optimizer {
+    let o2 = opts_with_enemy(&opts_json, &ctx.enemy);
+    let env_fine = env.clone();
+    let mut env_coarse = env_fine.clone();
+    if let Some(o) = env_coarse.as_object_mut() {
+        o.insert("T".to_string(), Value::from(ctx_t));
+        o.insert("coarse".to_string(), Value::Bool(true));
+    }
+    let opt = Optimizer {
         fixed,
-        env: env.clone(),
+        env_fine,
+        env_coarse,
         base: &ctx.base,
         enemy: &ctx.enemy,
-        goal: &ctx.goal,
+        kind: goal_kind(&ctx.goal),
         opts_json: &opts_json,
+        o2,
         max_el,
         slots_free,
         lib_pool,
-        ctx_t,
-        memo_coarse: HashMap::new(),
-        memo_fine: HashMap::new(),
-        memo_discrete: HashMap::new(),
     };
 
     let shot_goal = goal_kind(&ctx.goal) != GoalKind::Ttk;
@@ -2903,16 +2931,18 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
     // Main beam: keep every single and every pair, then W partial builds per following slot.
     let mut beam: Vec<State> = vec![State {
         mods: Vec::new(),
-        score: opt.score_coarse(&[]),
+        score: opt.score_direct(&[], true),
     }];
     for step in 1..=slots_free {
         if beam.is_empty() {
             break;
         }
-        let mut next = OrderedStates::new();
-        let pool = opt.lib_pool.clone();
+        // Generate the unique candidate sets in beam × pool order (first occurrence wins), then
+        // score them in parallel and insert them in that same order.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut cand_mods: Vec<Vec<Value>> = Vec::new();
         for st in &beam {
-            for cand in &pool {
+            for cand in &opt.lib_pool {
                 if st.mods.iter().any(|x| mod_name(x) == mod_name(cand))
                     || conflicts(cand, &st.mods)
                 {
@@ -2924,12 +2954,24 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
                 let mut mods = st.mods.clone();
                 mods.push(cand.clone());
                 let k = Optimizer::dedupe_key(&mods);
-                if next.has(&k) {
+                if seen.contains(&k) {
                     continue;
                 }
-                let sc = opt.score_coarse(&mods);
-                next.set(k, State { mods, score: sc });
+                seen.insert(k);
+                cand_mods.push(mods);
             }
+        }
+        let scored: Vec<(Vec<Value>, f64)> = cand_mods
+            .into_par_iter()
+            .map(|mods| {
+                let sc = opt.score_direct(&mods, true);
+                (mods, sc)
+            })
+            .collect();
+        let mut next = OrderedStates::new();
+        for (mods, sc) in scored {
+            let k = Optimizer::dedupe_key(&mods);
+            next.set(k, State { mods, score: sc });
         }
         if next.vals.is_empty() {
             break;
@@ -2957,10 +2999,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
                 score: 0.0,
             })
             .collect();
-        for s in &mut v {
-            let mods = s.mods.clone();
-            s.score = opt.score(&mods);
-        }
+        v.par_iter_mut().for_each(|s| {
+            s.score = opt.score_direct(&s.mods, false);
+        });
         v.sort_by(|a, b| cmp_rate(a.score, b.score));
         v
     };
@@ -2974,9 +3015,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
     .min(fine_scored.len());
     let fine_keep: Vec<State> = fine_scored.iter().take(single_polish).cloned().collect();
 
-    // Single-mod rise/fall polish on every shortlisted finalist.
+    // Single-mod rise/fall polish on every shortlisted finalist (in parallel).
     let mut polished: Vec<State> = fine_keep
-        .iter()
+        .par_iter()
         .map(|c| opt.polish(&c.mods, c.score))
         .collect();
     polished.sort_by(|a, b| cmp_rate(a.score, b.score));
@@ -3023,10 +3064,10 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
                 }
             }
         }
-        let mut screen_entries: Vec<DiscEntry> = Vec::new();
-        for m in &screen_mods {
-            screen_entries.extend(opt.discrete_entries(m));
-        }
+        let mut screen_entries: Vec<DiscEntry> = screen_mods
+            .par_iter()
+            .flat_map_iter(|m| opt.discrete_entries(m))
+            .collect();
         screen_entries.sort_by(|a, b| cmp_rate(a.score, b.score));
         let mut final_ord: Vec<Value> = if let Some(first) = screen_entries.first() {
             first.ord.clone()
@@ -3053,7 +3094,7 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
                 &cands,
                 &McRaceOptions {
                     enemy: &ctx.enemy,
-                    env: Some(&opt.env),
+                    env: Some(&opt.env_fine),
                     initial_runs: Some(24),
                     batch_runs: Some(24),
                     max_runs: Some(192),
@@ -3130,16 +3171,34 @@ pub struct Enumerator {
     pub r: usize,
     pub max_el: i64,
     pub n: usize,
-    pub chosen: Vec<Value>,
+    /// Indices into `pool` of the current combination.
+    pub chosen: Vec<usize>,
     pub ptr: Vec<usize>,
     pub depth: i64,
     pub ne: i64,
     started: bool,
+    names: Vec<String>,
+    excludes: Vec<Vec<String>>,
+    is_elem: Vec<bool>,
+}
+
+fn excludes_of(m: &Value) -> Vec<String> {
+    m.get("excludes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Enumerator {
     pub fn new(pool: Vec<Value>, r: usize, max_el: i64) -> Self {
         let n = pool.len();
+        let names: Vec<String> = pool.iter().map(|m| mod_name(m).to_string()).collect();
+        let excludes: Vec<Vec<String>> = pool.iter().map(excludes_of).collect();
+        let is_elem: Vec<bool> = pool.iter().map(is_elem_mod).collect();
         Self {
             pool,
             r,
@@ -3150,14 +3209,18 @@ impl Enumerator {
             depth: 0,
             ne: 0,
             started: false,
+            names,
+            excludes,
+            is_elem,
         }
     }
 
-    pub fn next_combo(&mut self) -> Option<Vec<Value>> {
+    /// Next valid combination as pool indices (no JSON cloning).
+    pub fn next_indices(&mut self) -> Option<Vec<usize>> {
         if self.started {
             self.depth = self.r as i64 - 1;
             if let Some(last) = self.chosen.pop() {
-                if is_elem_mod(&last) {
+                if self.is_elem[last] {
                     self.ne -= 1;
                 }
             }
@@ -3179,21 +3242,31 @@ impl Enumerator {
             let max_j = self.n as i64 - (self.r as i64 - self.depth);
             let mut placed = false;
             while j <= max_j {
+                let ju = j as usize;
                 let ok = {
-                    let m = &self.pool[j as usize];
-                    !conflicts(m, &self.chosen) && !(is_elem_mod(m) && self.ne >= self.max_el)
+                    let cname = &self.names[ju];
+                    let cex = &self.excludes[ju];
+                    let mut conflict = false;
+                    for &ci in &self.chosen {
+                        if cex.iter().any(|x| x == &self.names[ci])
+                            || self.excludes[ci].iter().any(|x| x == cname)
+                        {
+                            conflict = true;
+                            break;
+                        }
+                    }
+                    !conflict && !(self.is_elem[ju] && self.ne >= self.max_el)
                 };
                 if ok {
-                    let m = self.pool[j as usize].clone();
-                    if is_elem_mod(&m) {
+                    if self.is_elem[ju] {
                         self.ne += 1;
                     }
-                    self.chosen.push(m);
+                    self.chosen.push(ju);
                     if self.ptr.len() <= d + 1 {
                         self.ptr.resize(d + 2, 0);
                     }
-                    self.ptr[d] = j as usize;
-                    self.ptr[d + 1] = j as usize + 1;
+                    self.ptr[d] = ju;
+                    self.ptr[d + 1] = ju + 1;
                     self.depth += 1;
                     placed = true;
                     break;
@@ -3205,8 +3278,8 @@ impl Enumerator {
                 if self.depth < 0 {
                     return None;
                 }
-                if let Some(m) = self.chosen.pop() {
-                    if is_elem_mod(&m) {
+                if let Some(last) = self.chosen.pop() {
+                    if self.is_elem[last] {
                         self.ne -= 1;
                     }
                 }
@@ -3214,6 +3287,12 @@ impl Enumerator {
             }
         }
         None
+    }
+
+    /// Next valid combination as cloned mod values (public compatibility API).
+    pub fn next_combo(&mut self) -> Option<Vec<Value>> {
+        let idx = self.next_indices()?;
+        Some(idx.into_iter().map(|i| self.pool[i].clone()).collect())
     }
 
     pub fn fraction(&self) -> f64 {
@@ -3256,6 +3335,16 @@ fn consider(top: &mut Vec<State>, combo: &[Value], sc: f64) {
     }
 }
 
+/// Like [`consider`] but stores pool indices, cloning the mods only if the combo enters `top`.
+fn consider_idx(top: &mut Vec<State>, pool: &[Value], idxs: &[usize], sc: f64) {
+    const TOP: usize = 80;
+    if top.len() >= TOP && !better_rate(sc, top[top.len() - 1].score) {
+        return;
+    }
+    let mods: Vec<Value> = idxs.iter().map(|&i| pool[i].clone()).collect();
+    consider(top, &mods, sc);
+}
+
 fn exhaustive_impl<P, C>(
     ctx: &BuildContext,
     heur_all: &[Value],
@@ -3286,15 +3375,18 @@ where
     while k > size.max(heur_mods.len()) as i64 && binom(k, size as i64) > combos {
         k -= 1;
     }
-    let ev_score = |mods: &[Value], env: &Value| -> f64 {
-        let mut all: Vec<Value> = fixed.to_vec();
-        all.extend(mods.iter().cloned());
-        // `score_for_goal` returns the exact same objective value as `evaluate_build(...).score`
-        // without building the final full `Config`/`engage` result, which the exhaustive scan
-        // discards anyway (especially noticeable for the shot/pellet goals).
-        score_for_goal(base, &all, enemy, env, goal, &opts_json)
+    let kind = goal_kind(goal);
+    // Precompute the enemy-aware opts for both scoring environments (coarse scan and fine
+    // refinement) and avoid cloning the mod list on every combination.
+    let o2_scan = opts_with_enemy(&opts_json, enemy);
+    let o2_fine = o2_scan.clone();
+    let ev_score = |mods: &[Value], env: &Value, kind: GoalKind, o2: &Value| -> f64 {
+        let mut refs: Vec<&Value> = Vec::with_capacity(fixed.len() + mods.len());
+        refs.extend(fixed.iter());
+        refs.extend(mods.iter());
+        score_for_goal_refs(base, &refs, enemy, env, kind, o2)
     };
-    let heur_score = ev_score(&heur_mods, &json!({}));
+    let heur_score = ev_score(&heur_mods, &json!({}), kind, &o2_fine);
     let mut pool: Vec<Value> = heur_mods.clone();
     let mut rest: Vec<Value> = lib
         .iter()
@@ -3309,7 +3401,7 @@ where
                 if heur_mods.len() < slots_free && !conflicts(cand, &heur_mods) {
                     let mut trial = heur_mods.clone();
                     trial.push(cand.clone());
-                    best_sc = Some(ev_score(&trial, &json!({})));
+                    best_sc = Some(ev_score(&trial, &json!({}), kind, &o2_fine));
                 }
                 for x in &heur_mods {
                     let ignore = mod_name(x);
@@ -3326,7 +3418,7 @@ where
                             }
                         })
                         .collect();
-                    let sc = ev_score(&mods2, &json!({}));
+                    let sc = ev_score(&mods2, &json!({}), kind, &o2_fine);
                     if best_sc.is_none() || better_rate(sc, best_sc.unwrap()) {
                         best_sc = Some(sc);
                     }
@@ -3349,6 +3441,12 @@ where
     pool.extend(rest.into_iter().take(take));
     let r = size.min(pool.len());
     let upper = binom(pool.len() as i64, r as i64);
+    let ev_score_idx = |idxs: &[usize], env: &Value, kind: GoalKind, o2: &Value| -> f64 {
+        let mut refs: Vec<&Value> = Vec::with_capacity(fixed.len() + idxs.len());
+        refs.extend(fixed.iter());
+        refs.extend(idxs.iter().map(|&i| &pool[i]));
+        score_for_goal_refs(base, &refs, enemy, env, kind, o2)
+    };
     let mut en = Enumerator::new(pool.clone(), r, max_el);
     let scan_env = json!({
         "T": if ctx.t != 0.0 { ctx.t } else { 60.0 },
@@ -3362,15 +3460,16 @@ where
     // Evaluate combinations in parallel batches across all cores (Rayon). The batch is scored
     // with `par_iter`, collected in the original enumeration order and fed to `consider`
     // sequentially, so `top`, ties, progress and the final build are identical to a serial scan.
+    // The enumerator yields pool indices, so no mod JSON is cloned on the main thread.
     let batch_size = (rayon::current_num_threads() * 16).clamp(64, 512);
     loop {
         if is_cancelled() {
             cancelled = true;
             break;
         }
-        let mut batch: Vec<Vec<Value>> = Vec::with_capacity(batch_size);
+        let mut batch: Vec<Vec<usize>> = Vec::with_capacity(batch_size);
         while batch.len() < batch_size {
-            match en.next_combo() {
+            match en.next_indices() {
                 Some(combo) => batch.push(combo),
                 None => break,
             }
@@ -3379,16 +3478,16 @@ where
             break;
         }
         let exhausted = batch.len() < batch_size;
-        let scored: Vec<(Vec<Value>, f64)> = batch
+        let scored: Vec<(Vec<usize>, f64)> = batch
             .into_par_iter()
-            .map(|combo| {
-                let sc = ev_score(&combo, &scan_env);
-                (combo, sc)
+            .map(|idxs| {
+                let sc = ev_score_idx(&idxs, &scan_env, kind, &o2_scan);
+                (idxs, sc)
             })
             .collect();
         let n = scored.len();
-        for (combo, sc) in scored {
-            consider(&mut top, &combo, sc);
+        for (idxs, sc) in scored {
+            consider_idx(&mut top, &pool, &idxs, sc);
         }
         tested += n;
         let now = t0.elapsed();
@@ -3420,7 +3519,7 @@ where
     };
     let mut improved = false;
     for t in &top {
-        let e2 = ev_score(&t.mods, &json!({}));
+        let e2 = ev_score(&t.mods, &json!({}), kind, &o2_fine);
         if better_rate(e2, best.score) {
             best = State {
                 mods: t.mods.clone(),
