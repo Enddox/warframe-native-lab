@@ -143,18 +143,22 @@ fn default_enemy() -> FormEnemyConfig {
 pub fn goal_label(goal: &str) -> &'static str {
     match model::goal_kind(goal) {
         model::GoalKind::Ttk => "Fastest kill (TTK)",
+        model::GoalKind::TtkDirect => "Fastest kill · solo directo (sin DoT)",
         model::GoalKind::ShotFull => "Daño por disparo · stacks completos",
         model::GoalKind::ShotCold => "Primer disparo en frío",
         model::GoalKind::PelletFull => "Daño por perdigón · stacks completos",
+        model::GoalKind::PelletCold => "Daño por perdigón en frío",
     }
 }
 
 pub fn normalize_goal(goal: &str) -> String {
     match model::goal_kind(goal) {
         model::GoalKind::Ttk => model::GOAL_DPS.to_owned(),
+        model::GoalKind::TtkDirect => model::GOAL_TTK_DIRECT.to_owned(),
         model::GoalKind::ShotFull => model::GOAL_SHOT.to_owned(),
         model::GoalKind::ShotCold => model::GOAL_SHOT_COLD.to_owned(),
         model::GoalKind::PelletFull => model::GOAL_PELLET.to_owned(),
+        model::GoalKind::PelletCold => model::GOAL_PELLET_COLD.to_owned(),
     }
 }
 
@@ -1320,6 +1324,20 @@ mod tests {
         bf.goal = model::GOAL_PELLET.into();
         let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
         assert_eq!(st.goal, model::GOAL_PELLET);
+        bf.goal = model::GOAL_PELLET_COLD.into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_PELLET_COLD);
+        bf.goal = model::GOAL_TTK_DIRECT.into();
+        let (_, st) = bf.to_web_state(cat, false, 300_000).unwrap();
+        assert_eq!(st.goal, model::GOAL_TTK_DIRECT);
+        assert_eq!(
+            goal_label(model::GOAL_PELLET_COLD),
+            "Daño por perdigón en frío"
+        );
+        assert_eq!(
+            goal_label(model::GOAL_TTK_DIRECT),
+            "Fastest kill · solo directo (sin DoT)"
+        );
         assert_eq!(
             goal_label(model::GOAL_PELLET),
             "Daño por perdigón · stacks completos"

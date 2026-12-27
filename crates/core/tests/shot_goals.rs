@@ -1,8 +1,9 @@
 use serde_json::json;
 use warframe_core::web_engine::catalog;
 use warframe_core::web_engine::model::{
-    self, BuildState, EnemyConfig, GOAL_DPS, GOAL_PELLET, GOAL_SHOT, GOAL_SHOT_COLD, GoalKind,
-    evaluate_build, evaluate_shot, goal_kind, goals, score_for_goal,
+    self, BuildState, EnemyConfig, GOAL_DPS, GOAL_PELLET, GOAL_PELLET_COLD, GOAL_SHOT,
+    GOAL_SHOT_COLD, GOAL_TTK_DIRECT, GoalKind, evaluate_build, evaluate_shot, goal_kind, goals,
+    score_for_goal,
 };
 
 fn lancer() -> EnemyConfig {
@@ -51,11 +52,23 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
 fn goals_expose_ttk_and_two_single_shot_objectives() {
     let g = goals();
     let keys: Vec<&str> = g.iter().map(|(k, _, _)| *k).collect();
-    assert_eq!(keys, vec![GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD, GOAL_PELLET]);
+    assert_eq!(
+        keys,
+        vec![
+            GOAL_DPS,
+            GOAL_TTK_DIRECT,
+            GOAL_SHOT,
+            GOAL_SHOT_COLD,
+            GOAL_PELLET,
+            GOAL_PELLET_COLD
+        ]
+    );
     assert_eq!(goal_kind(GOAL_DPS), GoalKind::Ttk);
+    assert_eq!(goal_kind(GOAL_TTK_DIRECT), GoalKind::TtkDirect);
     assert_eq!(goal_kind(GOAL_SHOT), GoalKind::ShotFull);
     assert_eq!(goal_kind(GOAL_SHOT_COLD), GoalKind::ShotCold);
     assert_eq!(goal_kind(GOAL_PELLET), GoalKind::PelletFull);
+    assert_eq!(goal_kind(GOAL_PELLET_COLD), GoalKind::PelletCold);
     assert_eq!(goal_kind("unknown"), GoalKind::Ttk);
     // Selection helpers must accept the first finite score against an initial -inf best.
     assert!(model::score_better(4.9, f64::NEG_INFINITY));
@@ -146,6 +159,21 @@ fn pellet_goal_measures_one_pellet_and_ignores_multishot() {
     ));
     assert!(shot_sc.raw > base_shot.raw * 2.0);
 
+    // Cold first pellet: linear with the base pellet count (cold state has no target stacks)
+    // and also independent of multishot mods.
+    let base_cold = evaluate_shot(&ctx.base, &[], enemy, GOAL_SHOT_COLD, &opts);
+    let base_pellet_cold = evaluate_shot(&ctx.base, &[], enemy, GOAL_PELLET_COLD, &opts);
+    assert!(base_pellet_cold.effective(enemy) > 0.0);
+    assert!(close(
+        base_cold.raw,
+        base_pellet_cold.raw * ctx.base.ms0,
+        1e-9
+    ));
+    let pellet_cold_sc = evaluate_shot(&ctx.base, &[sc.clone()], enemy, GOAL_PELLET_COLD, &opts);
+    let shot_cold_sc = evaluate_shot(&ctx.base, &[sc.clone()], enemy, GOAL_SHOT_COLD, &opts);
+    assert!(close(pellet_cold_sc.raw, base_pellet_cold.raw, 1e-9));
+    assert!(shot_cold_sc.raw > base_cold.raw * 1.5);
+
     // The optimizer honours the pellet objective like the other shot goals.
     let mut pellet_state = st.clone();
     pellet_state.goal = GOAL_PELLET.to_owned();
@@ -160,6 +188,52 @@ fn pellet_goal_measures_one_pellet_and_ignores_multishot() {
         1e-9
     ));
     assert!(res.shot_pellet.effective(&res.enemy) > base_pellet.effective(enemy));
+}
+
+#[test]
+fn direct_only_ttk_ignores_dot_ticks() {
+    let cat = catalog().expect("catalog");
+    let (st, w) = state_for(&cat, "Primary", "Soma Prime");
+    let ctx = model::context(&cat, &w, st.idx, &st);
+    let opts = ctx.opts.to_json();
+    let enemy = &ctx.enemy;
+    let env = json!({"T": 60.0, "shieldMech": false});
+
+    // Hunter Munitions adds heavy Slash DoTs on crits: full TTK counts them, direct TTK does not.
+    let hm = mod_named(&cat, &w, "Hunter Munitions");
+    let full = evaluate_build(&ctx.base, &[hm.clone()], enemy, &env, GOAL_DPS, &opts);
+    let direct = evaluate_build(
+        &ctx.base,
+        &[hm.clone()],
+        enemy,
+        &env,
+        GOAL_TTK_DIRECT,
+        &opts,
+    );
+    assert!(full.ev.ttk > 0.0 && direct.ev.ttk > 0.0);
+    assert!(
+        direct.ev.ttk > full.ev.ttk,
+        "direct-only TTK ({}) should be slower than full TTK ({}) with DoTs",
+        direct.ev.ttk,
+        full.ev.ttk
+    );
+    assert!(full.score > direct.score);
+    assert!(close(
+        score_for_goal(
+            &ctx.base,
+            &[hm.clone()],
+            enemy,
+            &env,
+            GOAL_TTK_DIRECT,
+            &opts
+        ),
+        direct.score,
+        1e-9
+    ));
+    // Without extra DoT sources the direct-only kill time can never be faster than the full one.
+    let full0 = evaluate_build(&ctx.base, &[], enemy, &env, GOAL_DPS, &opts);
+    let direct0 = evaluate_build(&ctx.base, &[], enemy, &env, GOAL_TTK_DIRECT, &opts);
+    assert!(direct0.ev.ttk >= full0.ev.ttk - 1e-9);
 }
 
 #[test]
@@ -202,9 +276,13 @@ fn optimizer_goals_change_the_build_for_the_same_library() {
         (res, names)
     };
     let (ttk_res, ttk_mods) = run(GOAL_DPS);
+    let (direct_res, _direct_mods) = run(GOAL_TTK_DIRECT);
     let (full_res, full_mods) = run(GOAL_SHOT);
     let (cold_res, cold_mods) = run(GOAL_SHOT_COLD);
+    let (pellet_res, _pellet_mods) = run(GOAL_PELLET);
+    let (pellet_cold_res, _pellet_cold_mods) = run(GOAL_PELLET_COLD);
     assert_eq!(ttk_res.goal, GOAL_DPS);
+    assert_eq!(direct_res.goal, GOAL_TTK_DIRECT);
     assert_eq!(cold_res.goal, GOAL_SHOT_COLD);
     assert!(!ttk_mods.is_empty() && !full_mods.is_empty() && !cold_mods.is_empty());
 
@@ -213,21 +291,39 @@ fn optimizer_goals_change_the_build_for_the_same_library() {
         model::evaluate_build(&res.base, &res.chosen, &res.enemy, &json!({}), goal, &opts).score
     };
     // Each goal's chosen build must be at least as good as the other goals' builds under it.
+    let all = [
+        &ttk_res,
+        &direct_res,
+        &full_res,
+        &cold_res,
+        &pellet_res,
+        &pellet_cold_res,
+    ];
     for (winner, goal) in [
         (&ttk_res, GOAL_DPS),
+        (&direct_res, GOAL_TTK_DIRECT),
         (&full_res, GOAL_SHOT),
         (&cold_res, GOAL_SHOT_COLD),
+        (&pellet_res, GOAL_PELLET),
+        (&pellet_cold_res, GOAL_PELLET_COLD),
     ] {
         let own = score_of(winner, goal);
         assert!(close(own, winner.built.score, 1e-9));
-        for other in [&ttk_res, &full_res, &cold_res] {
+        for other in all {
             let sc = score_of(other, goal);
             assert!(own + 1e-9 >= sc, "goal {goal}: winner {own} < other {sc}");
         }
     }
-    // `score_for_goal` and `evaluate_build` agree, and shot goals match `evaluate_shot`.
+    // `score_for_goal` and `evaluate_build` agree, and shot/pellet goals match `evaluate_shot`.
     let base_opts = ctx_opts(&cat, &w, &st);
-    for goal in [GOAL_DPS, GOAL_SHOT, GOAL_SHOT_COLD, GOAL_PELLET] {
+    for goal in [
+        GOAL_DPS,
+        GOAL_TTK_DIRECT,
+        GOAL_SHOT,
+        GOAL_SHOT_COLD,
+        GOAL_PELLET,
+        GOAL_PELLET_COLD,
+    ] {
         let env = json!({"T": 60.0, "shieldMech": false});
         let sc = score_for_goal(
             &full_res.base,
@@ -246,7 +342,10 @@ fn optimizer_goals_change_the_build_for_the_same_library() {
             &base_opts,
         );
         assert!(close(sc, wb.score, 1e-9));
-        if goal != GOAL_DPS {
+        if matches!(
+            goal_kind(goal),
+            GoalKind::ShotFull | GoalKind::ShotCold | GoalKind::PelletFull | GoalKind::PelletCold
+        ) {
             let shot = evaluate_shot(
                 &full_res.base,
                 &full_res.chosen,

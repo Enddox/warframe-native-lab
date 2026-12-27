@@ -244,9 +244,11 @@ fn build_controls_toggle_and_start_loading_state() {
     assert_role_label(&h, Role::Button, "Búsqueda exhaustiva");
     assert_label(&h, "Objetivo del optimizador");
     assert_label(&h, "Fastest kill (TTK)");
+    assert_label(&h, "Fastest kill · solo directo (sin DoT)");
     assert_label(&h, "Daño por disparo · stacks completos");
     assert_label(&h, "Primer disparo en frío");
     assert_label(&h, "Daño por perdigón · stacks completos");
+    assert_label(&h, "Daño por perdigón en frío");
     assert_eq!(h.state().build.form.goal, "dps");
 
     // Toggle checkboxes and duration -> form state changes.
@@ -482,9 +484,11 @@ fn ranking_page_controls_and_initial_state() {
     assert_label(&h, "Solo Riven (sin otros mods)");
     assert_label(&h, "Objetivo");
     assert_label(&h, "Fastest kill (TTK)");
+    assert_label(&h, "Fastest kill · solo directo (sin DoT)");
     assert_label(&h, "Daño por disparo · stacks completos");
     assert_label(&h, "Primer disparo en frío");
     assert_label(&h, "Daño por perdigón · stacks completos");
+    assert_label(&h, "Daño por perdigón en frío");
     assert_label(&h, "Arma y ataque");
     assert_label(&h, "Objetivo y escenario");
     assert_label(&h, "Enemigo");
@@ -732,12 +736,29 @@ fn ranking_report_view_renders_tables() {
     // Pellet-goal report labels the metric as damage per pellet.
     let mut pellet = page_harness(Page::RivenRanking);
     report.goal = "pellet".into();
-    pellet.state_mut().ranking.report = Some(report);
+    pellet.state_mut().ranking.report = Some(report.clone());
     pellet.run();
     assert_label(&pellet, "Daño/perdigón base");
     assert_label(&pellet, "Daño/perdigón / TTK (mejor)");
     assert_label(&pellet, "Daño por perdigón · stacks completos");
     assert!(!has_label(&pellet, "DPS efectivo base"));
+
+    // Cold-pellet report keeps the pellet metric label.
+    let mut pellet_cold = page_harness(Page::RivenRanking);
+    report.goal = "pellet_cold".into();
+    pellet_cold.state_mut().ranking.report = Some(report.clone());
+    pellet_cold.run();
+    assert_label(&pellet_cold, "Daño/perdigón base");
+    assert_label(&pellet_cold, "Daño por perdigón en frío");
+
+    // Direct-only TTK report labels the metric as direct DPS/TTK.
+    let mut direct = page_harness(Page::RivenRanking);
+    report.goal = "ttk_direct".into();
+    direct.state_mut().ranking.report = Some(report);
+    direct.run();
+    assert_label(&direct, "DPS directo efectivo base");
+    assert_label(&direct, "DPS directo / TTK directo (mejor)");
+    assert_label(&direct, "Fastest kill · solo directo (sin DoT)");
 }
 
 #[test]

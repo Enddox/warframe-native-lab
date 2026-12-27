@@ -417,7 +417,10 @@ fn eval_env(ctx: &model::BuildContext) -> Value {
 /// Shot damage for display: for shot goals it is the objective (`score`); for TTK it is the
 /// full-stack single-shot reference of the same build.
 fn display_shot(ctx: &model::BuildContext, mods: &[Value], score: f64, opts: &Value) -> f64 {
-    if model::goal_kind(&ctx.goal) == model::GoalKind::Ttk {
+    if matches!(
+        model::goal_kind(&ctx.goal),
+        model::GoalKind::Ttk | model::GoalKind::TtkDirect
+    ) {
         model::evaluate_shot(&ctx.base, mods, &ctx.enemy, model::GOAL_SHOT, opts)
             .effective(&ctx.enemy)
     } else {
@@ -956,7 +959,10 @@ pub fn rank_riven_stats(
         let pos_refs: Vec<(&StatCandidate, f64)> =
             pos_entries.iter().map(|(c, v)| (c, *v)).collect();
         let ref_score = best.score;
-        let ttk_goal = model::goal_kind(&goal) == model::GoalKind::Ttk;
+        let ttk_goal = matches!(
+            model::goal_kind(&goal),
+            model::GoalKind::Ttk | model::GoalKind::TtkDirect
+        );
         let weak_hits = base.weak > 0.0;
         on_progress(RankingProgress {
             stage: "Evaluando stats negativas",
@@ -1006,7 +1012,10 @@ pub fn rank_riven_stats(
                 if penalty_best.abs() < 0.005 && notes.is_empty() {
                     let noun = match model::goal_kind(&goal) {
                         model::GoalKind::Ttk => "DPS",
-                        model::GoalKind::PelletFull => "daño por perdigón",
+                        model::GoalKind::TtkDirect => "DPS directo",
+                        model::GoalKind::PelletFull | model::GoalKind::PelletCold => {
+                            "daño por perdigón"
+                        }
                         _ => "daño por disparo",
                     };
                     let msg: Option<String> = match job.cand.stat_key {
@@ -1070,7 +1079,10 @@ pub fn rank_riven_stats(
         let best_neg = negs.first().cloned();
         let (rec_dps, rec_ttk, rec_shot, rec_gain, rec_neg_value, rec_note) = match &best_neg {
             Some(n) => {
-                let gain = if model::goal_kind(&goal) == model::GoalKind::Ttk {
+                let gain = if matches!(
+                    model::goal_kind(&goal),
+                    model::GoalKind::Ttk | model::GoalKind::TtkDirect
+                ) {
                     pct_change(n.dps_best, baseline_dps)
                 } else {
                     pct_change(n.shot_best, baseline_shot)

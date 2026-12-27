@@ -167,11 +167,12 @@ fn goal_controls(ui: &mut egui::Ui, form: &mut RankingForm) {
     ui.label(RichText::new(desc).size(10.5).color(MUTED));
     ui.label(
         RichText::new(
-            "TTK maximiza muertes/s (1/TTK). «Daño por disparo» y «Primer disparo en frío» \
-             maximizan el daño directo efectivo de un disparo, y «Daño por perdigón» el de un \
-             solo perdigón (sin multiplicar por perdigones base ni multishot), contra la capa \
-             actual del objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin \
-             DoTs, cadencia, recarga ni munición.",
+            "TTK maximiza muertes/s (1/TTK); «solo directo (sin DoT)» cuenta únicamente el daño \
+             directo de los impactos, sin ticks de estado. «Daño por disparo», «Primer disparo en \
+             frío», «Daño por perdigón» y «perdigón en frío» maximizan el daño directo efectivo \
+             de un disparo o de un solo perdigón (sin multiplicar por perdigones base ni \
+             multishot) contra la capa actual del objetivo (sobre-guardia > escudo + toxina > \
+             salud tras armadura), sin DoTs, cadencia, recarga ni munición.",
         )
         .size(10.5)
         .color(MUTED),
@@ -263,24 +264,38 @@ fn enemy_controls(ui: &mut egui::Ui, cat: &WebCatalog, form: &mut RankingForm) {
     }
 }
 
+fn is_ttk_like(kind: GoalKind) -> bool {
+    matches!(kind, GoalKind::Ttk | GoalKind::TtkDirect)
+}
+
 fn metric_title(kind: GoalKind) -> &'static str {
     match kind {
         GoalKind::Ttk => "DPS",
-        GoalKind::PelletFull => "Daño/perdigón",
+        GoalKind::TtkDirect => "DPS directo",
+        GoalKind::PelletFull | GoalKind::PelletCold => "Daño/perdigón",
         _ => "Daño/disparo",
+    }
+}
+
+fn ttk_title(kind: GoalKind) -> &'static str {
+    if kind == GoalKind::TtkDirect {
+        "TTK directo"
+    } else {
+        "TTK"
     }
 }
 
 fn metric_noun(kind: GoalKind) -> &'static str {
     match kind {
         GoalKind::Ttk => "DPS",
-        GoalKind::PelletFull => "daño por perdigón",
+        GoalKind::TtkDirect => "DPS directo",
+        GoalKind::PelletFull | GoalKind::PelletCold => "daño por perdigón",
         _ => "daño por disparo",
     }
 }
 
 fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank], kind: GoalKind) {
-    let ttk_mode = kind == GoalKind::Ttk;
+    let ttk_mode = is_ttk_like(kind);
     egui::ScrollArea::horizontal()
         .id_salt("rank_positives_scroll")
         .show(ui, |ui| {
@@ -294,7 +309,11 @@ fn positive_table(ui: &mut egui::Ui, positives: &[PositiveStatRank], kind: GoalK
                         "Estadística",
                         "Valor probado",
                         metric_title(kind),
-                        if ttk_mode { "TTK" } else { "TTK (ref.)" },
+                        if ttk_mode {
+                            ttk_title(kind)
+                        } else {
+                            "TTK (ref.)"
+                        },
                         "Ganancia vs base",
                     ] {
                         ui.label(RichText::new(h).strong().color(GOLD));
@@ -336,7 +355,7 @@ fn combo_text(c: &PositiveComboRank) -> String {
 }
 
 fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank], kind: GoalKind) {
-    let ttk_mode = kind == GoalKind::Ttk;
+    let ttk_mode = is_ttk_like(kind);
     egui::ScrollArea::horizontal()
         .id_salt("rank_combos_scroll")
         .show(ui, |ui| {
@@ -350,7 +369,11 @@ fn combos_table(ui: &mut egui::Ui, combos: &[PositiveComboRank], kind: GoalKind)
                         "Forma",
                         "Positivos",
                         metric_title(kind),
-                        if ttk_mode { "TTK" } else { "TTK (ref.)" },
+                        if ttk_mode {
+                            ttk_title(kind)
+                        } else {
+                            "TTK (ref.)"
+                        },
                         "Ganancia vs base",
                     ] {
                         ui.label(RichText::new(h).strong().color(GOLD));
@@ -390,7 +413,7 @@ fn penalty_color(best: f64) -> egui::Color32 {
 }
 
 fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank], kind: GoalKind) {
-    let ttk_mode = kind == GoalKind::Ttk;
+    let ttk_mode = is_ttk_like(kind);
     egui::ScrollArea::horizontal()
         .id_salt("rank_negatives_scroll")
         .show(ui, |ui| {
@@ -410,8 +433,12 @@ fn negatives_table(ui: &mut egui::Ui, negatives: &[NegativeStatRank], kind: Goal
                             "Pérdida (mejor / peor)"
                         },
                         if ttk_mode {
-                            "DPS / TTK (mejor)"
-                        } else if kind == GoalKind::PelletFull {
+                            if kind == GoalKind::TtkDirect {
+                                "DPS directo / TTK directo (mejor)"
+                            } else {
+                                "DPS / TTK (mejor)"
+                            }
+                        } else if matches!(kind, GoalKind::PelletFull | GoalKind::PelletCold) {
                             "Daño/perdigón / TTK (mejor)"
                         } else {
                             "Daño/disparo / TTK (mejor)"
@@ -496,9 +523,9 @@ fn recommendation_view(ui: &mut egui::Ui, rec: &RivenRecommendation, kind: GoalK
         });
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if kind == GoalKind::Ttk {
-            stat_line(ui, "DPS", &fmt_dps(rec.dps), CYAN);
-            stat_line(ui, "TTK", &fmt_ttk(rec.ttk), TEXT);
+        if is_ttk_like(kind) {
+            stat_line(ui, metric_title(kind), &fmt_dps(rec.dps), CYAN);
+            stat_line(ui, ttk_title(kind), &fmt_ttk(rec.ttk), TEXT);
         } else {
             stat_line(ui, metric_title(kind), &fmt_dps(rec.shot), CYAN);
             stat_line(ui, "TTK (ref.)", &fmt_ttk(rec.ttk), TEXT);
@@ -520,7 +547,7 @@ fn wide_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str) {
     let with_build = report.mode == RankingMode::WithBuild;
     let kind = engine_model::goal_kind(&report.goal);
-    let ttk_mode = kind == GoalKind::Ttk;
+    let ttk_mode = is_ttk_like(kind);
     let noun = metric_noun(kind);
     wide_card(ui, |ui| {
         section_title(
@@ -559,7 +586,12 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if ttk_mode {
-                stat_tile(ui, "DPS efectivo base", &fmt_dps(report.baseline_dps), CYAN);
+                stat_tile(
+                    ui,
+                    &format!("{} efectivo base", metric_title(kind)),
+                    &fmt_dps(report.baseline_dps),
+                    CYAN,
+                );
             } else {
                 stat_tile(
                     ui,
@@ -571,7 +603,11 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             stat_tile(
                 ui,
                 if ttk_mode {
-                    "TTK base"
+                    if kind == GoalKind::TtkDirect {
+                        "TTK directo base"
+                    } else {
+                        "TTK base"
+                    }
                 } else {
                     "TTK base (ref.)"
                 },
@@ -614,17 +650,23 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
             "arma sin mods"
         };
         if ttk_mode {
+            let what = if kind == GoalKind::TtkDirect {
+                "DPS efectivo directo = pool de salud/escudo/sobre-guardia del objetivo × \
+                 muertes/s contando solo el daño directo de los impactos (los DoTs no cuentan \
+                 para matar)"
+            } else {
+                "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s"
+            };
             ui.label(
                 RichText::new(format!(
-                    "DPS efectivo = pool de salud/escudo/sobre-guardia del objetivo × muertes/s \
-                     (motor analítico exacto). Los porcentajes comparan siempre contra la base sin \
-                     Riven ({base_label})."
+                    "{what} (motor analítico exacto). Los porcentajes comparan siempre contra la \
+                     base sin Riven ({base_label})."
                 ))
                 .size(10.5)
                 .color(MUTED),
             );
         } else {
-            let what = if kind == GoalKind::PelletFull {
+            let what = if matches!(kind, GoalKind::PelletFull | GoalKind::PelletCold) {
                 "Daño/perdigón = daño directo efectivo de un solo perdigón contra la capa actual \
                  del objetivo (sin multiplicar por perdigones base ni multishot)"
             } else {
@@ -776,9 +818,10 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 );
                 ui.label(
                     RichText::new(
-                        "Elige modo (con build optimizada o solo Riven), objetivo (TTK, daño por \
-                         disparo con stacks o primer disparo en frío), arma y enemigo: el motor \
-                         exacto puntúa stats positivas, combinaciones y negativas.",
+                        "Elige modo (con build optimizada o solo Riven), objetivo (TTK, TTK solo \
+                         directo, daño por disparo, primer disparo en frío, daño por perdigón o \
+                         perdigón en frío), arma y enemigo: el motor exacto puntúa stats \
+                         positivas, combinaciones y negativas.",
                     )
                     .color(MUTED),
                 );

@@ -505,12 +505,13 @@ fn config_panel(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
         }
         ui.label(
             RichText::new(
-                "TTK maximiza las muertes por segundo (1/TTK). Los objetivos de disparo \
-                 maximizan el daño directo efectivo de un disparo contra la capa actual del \
-                 objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin DoTs, \
+                "TTK maximiza las muertes por segundo (1/TTK); «solo directo (sin DoT)» cuenta \
+                 únicamente el daño directo de los impactos, sin ticks de estado. Los objetivos de \
+                 disparo/perdigón maximizan el daño directo efectivo de un disparo o de un solo \
+                 perdigón (sin multiplicar por perdigones base ni multishot) contra la capa actual \
+                 del objetivo (sobre-guardia > escudo + toxina > salud tras armadura), sin DoTs, \
                  cadencia, recarga ni munición: «stacks completos» cuenta todos los estados del \
-                 objetivo y bonos condicionales al máximo; «primer disparo en frío» no cuenta \
-                 ningún stack.",
+                 objetivo y bonos condicionales al máximo; «en frío» no cuenta ningún stack.",
             )
             .size(10.5)
             .color(MUTED),
@@ -1303,10 +1304,41 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
         });
     }
     let goal_kind = model::goal_kind(&res.goal);
-    if goal_kind != model::GoalKind::Ttk {
+    if goal_kind == model::GoalKind::TtkDirect {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            stat_tile(
+                ui,
+                "TTK directo (sin DoT)",
+                &fmt_ttk(res.built.ev.ttk, res.built.ev.capped),
+                GREEN,
+            );
+            stat_tile(
+                ui,
+                "Muertes directas / s",
+                &fmt_num(res.built.ev.rate, 2),
+                CYAN,
+            );
+        });
+        ui.label(
+            RichText::new(
+                "Optimizado para «Fastest kill · solo directo (sin DoT)»: el tiempo de muerte \
+                 cuenta solo el daño directo de los impactos; los DoTs (Slash, Heat, Toxin, \
+                 Electricity, Gas, Blast) no cuentan para matar al objetivo. El DPS analítico, \
+                 la simulación de pelea y los marginales de abajo incluyen DoTs como referencia.",
+            )
+            .size(10.5)
+            .color(MUTED),
+        );
+    } else if goal_kind != model::GoalKind::Ttk {
         let sf = res.shot_full.effective(&res.enemy);
         let sc = res.shot_cold.effective(&res.enemy);
         let sp = res.shot_pellet.effective(&res.enemy);
+        let spc = res.shot_pellet_cold.effective(&res.enemy);
+        let pellet_goal = matches!(
+            goal_kind,
+            model::GoalKind::PelletFull | model::GoalKind::PelletCold
+        );
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             stat_tile(
@@ -1339,6 +1371,16 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
                     TEXT
                 },
             );
+            stat_tile(
+                ui,
+                "Daño/perdigón en frío",
+                &fmt_num(spc, 0),
+                if goal_kind == model::GoalKind::PelletCold {
+                    GREEN
+                } else {
+                    TEXT
+                },
+            );
         });
         ui.label(
             RichText::new(format!(
@@ -1347,7 +1389,7 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
                  y la simulación de abajo son referencia del mismo build; el estudio marginal mide \
                  % DPS (TTK) y no el objetivo de disparo.",
                 goal_label(&res.goal),
-                if goal_kind == model::GoalKind::PelletFull {
+                if pellet_goal {
                     "un perdigón"
                 } else {
                     "un disparo"

@@ -314,6 +314,17 @@ pub fn layer_rates(
     }
 }
 
+/// Direct-hit rates only (no DoT ticks): used by the "TTK · solo daño directo" goal.
+pub fn layer_rates_direct(
+    cfg: &Config,
+    enemy: &Value,
+    t: f64,
+    n: Option<f64>,
+    flare_pct: Option<f64>,
+) -> Layers {
+    layer_rate_parts(cfg, enemy, t, n, flare_pct).direct
+}
+
 /* ---------- single-shot damage (goals: full stacks / cold first shot) ---------- */
 
 /// Expected direct damage of ONE trigger pull (all pellets, expected crit, weak-point and
@@ -483,6 +494,16 @@ fn cold_state(cfg: &Config, enemy: &Value) -> FightState {
 /// from cold mods/options (conditional stack bonuses stripped, see `model` cold helpers) so
 /// only unconditional bonuses remain.
 pub fn shot_damage_cold(cfg_cold: &Config, enemy: &Value) -> ShotDamage {
+    shot_damage_cold_pellets(cfg_cold, enemy, cfg_cold.p_pellets)
+}
+
+/// Direct damage of the first pellet/projectile from a cold start (one pellet only; no
+/// multishot/pellet-count factor). Same cold profile as [`shot_damage_cold`].
+pub fn shot_damage_pellet_cold(cfg_cold: &Config, enemy: &Value) -> ShotDamage {
+    shot_damage_cold_pellets(cfg_cold, enemy, 1.0)
+}
+
+fn shot_damage_cold_pellets(cfg_cold: &Config, enemy: &Value, pellets: f64) -> ShotDamage {
     let st = cold_state(cfg_cold, enemy);
     let out_mult = cfg_cold.arc_output_mult;
     let additive = cfg_cold.arc_plated.as_ref().map(|p| p.avg).unwrap_or(0.0);
@@ -491,7 +512,7 @@ pub fn shot_damage_cold(cfg_cold: &Config, enemy: &Value) -> ShotDamage {
     } else {
         1.0
     };
-    shot_direct_layers(cfg_cold, enemy, &st, cfg_cold.p_pellets, f, out_mult)
+    shot_direct_layers(cfg_cold, enemy, &st, pellets, f, out_mult)
 }
 
 /* ---------- shield helpers (ported from shield.ts) ---------- */
@@ -565,7 +586,7 @@ impl EngageResult {
     }
 }
 
-fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value, direct_only: bool) -> EngageResult {
     let max_t = {
         let v = sim::get_num(env, "maxT");
         if v != 0.0 { v } else { 600.0 }
@@ -606,6 +627,9 @@ fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
             })
             .unwrap_or(0.0);
         let mut parts = layer_rate_parts(cfg, enemy, tm, Some(n_stk), Some(cfg.arc_flare_pct));
+        if direct_only {
+            parts.dot = Layers::default();
+        }
         if let Some(beam) = &cfg.beam {
             let ramp = sim::beam_ramp_at(beam, tm);
             if ramp != 1.0 {
@@ -803,12 +827,16 @@ fn engage_once_shield(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
 }
 
 pub fn engage_once(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+    engage_once_mode(cfg, enemy, env, false)
+}
+
+fn engage_once_mode(cfg: &Config, enemy: &Value, env: &Value, direct_only: bool) -> EngageResult {
     if env
         .get("shieldMech")
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        return engage_once_shield(cfg, enemy, env);
+        return engage_once_shield(cfg, enemy, env, direct_only);
     }
     let max_t = {
         let v = sim::get_num(env, "maxT");
@@ -840,7 +868,11 @@ pub fn engage_once(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
                 (s0 - (tm / a.dur).floor()).max(0.0)
             })
             .unwrap_or(0.0);
-        let mut r = layer_rates(cfg, enemy, tm, Some(n_stk), Some(cfg.arc_flare_pct));
+        let mut r = if direct_only {
+            layer_rates_direct(cfg, enemy, tm, Some(n_stk), Some(cfg.arc_flare_pct))
+        } else {
+            layer_rates(cfg, enemy, tm, Some(n_stk), Some(cfg.arc_flare_pct))
+        };
         if let Some(beam) = &cfg.beam {
             let ramp = sim::beam_ramp_at(beam, tm);
             if ramp != 1.0 {
@@ -910,7 +942,7 @@ fn stack_average(s0: f64, ttk: f64, dur: f64) -> f64 {
     if ttk > 0.0 { area / ttk } else { s0 }
 }
 
-fn engage_kill_stacks(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+fn engage_kill_stacks(cfg: &Config, enemy: &Value, env: &Value, direct_only: bool) -> EngageResult {
     let arc = cfg.arc.as_ref().unwrap();
     let mut memo: HashMap<String, EngageResult> = HashMap::new();
     let mut one = |s0: f64| -> EngageResult {
@@ -925,7 +957,7 @@ fn engage_kill_stacks(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
         if let Some(obj) = env2.as_object_mut() {
             obj.insert("stack0".to_string(), Value::from(s0));
         }
-        let res = engage_once(cfg, enemy, &env2);
+        let res = engage_once_mode(cfg, enemy, &env2, direct_only);
         memo.insert(key, res.clone());
         res
     };
@@ -965,7 +997,12 @@ fn engage_kill_stacks(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult 
     res
 }
 
-fn engage_weak_point_kills(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+fn engage_weak_point_kills(
+    cfg: &Config,
+    enemy: &Value,
+    env: &Value,
+    direct_only: bool,
+) -> EngageResult {
     let arc = cfg.arc.as_ref().unwrap();
     let max = arc.max;
     let dur = arc.dur;
@@ -983,7 +1020,7 @@ fn engage_weak_point_kills(cfg: &Config, enemy: &Value, env: &Value) -> EngageRe
         if let Some(obj) = env2.as_object_mut() {
             obj.insert("stack0".to_string(), Value::from(s0));
         }
-        let res = engage_once(cfg, enemy, &env2);
+        let res = engage_once_mode(cfg, enemy, &env2, direct_only);
         memo.insert(key, res.clone());
         res
     };
@@ -1048,14 +1085,24 @@ fn engage_weak_point_kills(cfg: &Config, enemy: &Value, env: &Value) -> EngageRe
 }
 
 pub fn engage(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+    engage_mode(cfg, enemy, env, false)
+}
+
+/// Like [`engage`] but counting only direct-hit damage: DoT ticks (Slash/Heat/Toxin/
+/// Electricity/Gas/Blast) do not reduce the enemy's health. Used by the direct-damage TTK goal.
+pub fn engage_direct(cfg: &Config, enemy: &Value, env: &Value) -> EngageResult {
+    engage_mode(cfg, enemy, env, true)
+}
+
+fn engage_mode(cfg: &Config, enemy: &Value, env: &Value, direct_only: bool) -> EngageResult {
     if cfg.arc.is_none() {
-        return engage_once(cfg, enemy, env);
+        return engage_once_mode(cfg, enemy, env, direct_only);
     }
     let arc = cfg.arc.as_ref().unwrap();
     if arc.weak_only {
-        engage_weak_point_kills(cfg, enemy, env)
+        engage_weak_point_kills(cfg, enemy, env, direct_only)
     } else {
-        engage_kill_stacks(cfg, enemy, env)
+        engage_kill_stacks(cfg, enemy, env, direct_only)
     }
 }
 

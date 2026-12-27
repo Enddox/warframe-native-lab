@@ -43,7 +43,8 @@ use crate::web_engine::WebCatalog;
 use crate::web_engine::combat::{DiscreteResult, FightSimResult, engage_discrete, fight_sim};
 use crate::web_engine::enemy;
 use crate::web_engine::fight::{
-    EngageResult, ShotDamage, engage, shot_damage_cold, shot_damage_full, shot_damage_pellet,
+    EngageResult, ShotDamage, engage, engage_direct, shot_damage_cold, shot_damage_full,
+    shot_damage_pellet, shot_damage_pellet_cold,
 };
 use crate::web_engine::precision::{
     McCandidate, McRaceOptions, horizon_for_rate, race_monte_carlo,
@@ -68,6 +69,10 @@ pub const GOAL_SHOT_COLD: &str = "shot_cold";
 /// Objective: direct damage of a single pellet/projectile with full stacks (multishot and base
 /// pellet count are not multiplied in; no DoTs, fire rate, reload or ammo).
 pub const GOAL_PELLET: &str = "pellet";
+/// Objective: direct damage of the first pellet/projectile from a cold start (no stacks).
+pub const GOAL_PELLET_COLD: &str = "pellet_cold";
+/// Objective: fastest kill counting only direct-hit damage (DoT ticks do not count).
+pub const GOAL_TTK_DIRECT: &str = "ttk_direct";
 pub const TIMES: [f64; 4] = [30.0, 60.0, 120.0, 300.0];
 
 pub const ARC_KINSHIP_MAX_BUFFS: i64 = 99;
@@ -173,20 +178,27 @@ const MELEE_INCARNON: [&str; 18] = [
 pub enum GoalKind {
     /// Fastest kill: maximize `rate = 1 / TTK`.
     Ttk,
+    /// Fastest kill counting only direct-hit damage (no DoT ticks).
+    TtkDirect,
     /// Direct damage per trigger pull with full stacks.
     ShotFull,
     /// Direct damage of the first trigger pull from a cold start.
     ShotCold,
     /// Direct damage of one pellet/projectile with full stacks (ignores pellet count/multishot).
     PelletFull,
+    /// Direct damage of the first pellet/projectile from a cold start.
+    PelletCold,
 }
 
-/// Maps a goal key (`"dps"`, `"shot"`, `"shot_cold"`, `"pellet"`) to its objective kind.
+/// Maps a goal key (`"dps"`, `"ttk_direct"`, `"shot"`, `"shot_cold"`, `"pellet"`,
+/// `"pellet_cold"`) to its objective kind.
 pub fn goal_kind(goal: &str) -> GoalKind {
     match goal {
+        GOAL_TTK_DIRECT => GoalKind::TtkDirect,
         GOAL_SHOT => GoalKind::ShotFull,
         GOAL_SHOT_COLD => GoalKind::ShotCold,
         GOAL_PELLET => GoalKind::PelletFull,
+        GOAL_PELLET_COLD => GoalKind::PelletCold,
         _ => GoalKind::Ttk,
     }
 }
@@ -198,6 +210,12 @@ pub fn goals() -> Vec<(&'static str, &'static str, &'static str)> {
             GOAL_DPS,
             "Fastest kill (TTK)",
             "Menor tiempo de muerte del enemigo elegido contando todos los efectos de estado.",
+        ),
+        (
+            GOAL_TTK_DIRECT,
+            "Fastest kill · solo directo (sin DoT)",
+            "Menor tiempo de muerte contando solo el daño directo de los impactos; los DoTs \
+             (Slash, Heat, Toxin, Electricity, Gas, Blast) no cuentan para matar al objetivo.",
         ),
         (
             GOAL_SHOT,
@@ -218,6 +236,13 @@ pub fn goals() -> Vec<(&'static str, &'static str, &'static str)> {
             "Daño directo esperado de un solo perdigón/proyectil (sin multiplicar por el número \
              de perdigones ni por multishot) con mods condicionales, arcanos de stacks y estados \
              del objetivo al máximo; sin DoTs, cadencia, recarga ni munición.",
+        ),
+        (
+            GOAL_PELLET_COLD,
+            "Daño por perdigón en frío",
+            "Daño directo esperado del primer perdigón/proyectil desde cero: sin estados en el \
+             objetivo ni bonos condicionales por muerte, puntería o acumulación; sin multiplicar \
+             por perdigones ni multishot, y sin DoTs, cadencia, recarga ni munición.",
         ),
     ]
 }
@@ -628,6 +653,8 @@ pub struct BuildResult {
     pub shot_cold: ShotDamage,
     /// Direct damage of one pellet/projectile with full stacks (chosen build).
     pub shot_pellet: ShotDamage,
+    /// Direct damage of the first pellet/projectile from a cold start (chosen build).
+    pub shot_pellet_cold: ShotDamage,
 }
 
 /// Results requested by the native UI after a build is chosen.
@@ -2200,6 +2227,10 @@ fn score_ordering(
             let cfg = configure(base, ord, o2);
             engage(&cfg, enemy, env).rate
         }
+        GoalKind::TtkDirect => {
+            let cfg = configure(base, ord, o2);
+            engage_direct(&cfg, enemy, env).rate
+        }
         GoalKind::ShotFull => {
             let cfg = configure(base, ord, o2);
             shot_damage_full(&cfg, enemy).effective(enemy)
@@ -2211,6 +2242,10 @@ fn score_ordering(
         GoalKind::ShotCold => {
             let cfg = configure_cold(base, ord, o2);
             shot_damage_cold(&cfg, enemy).effective(enemy)
+        }
+        GoalKind::PelletCold => {
+            let cfg = configure_cold(base, ord, o2);
+            shot_damage_pellet_cold(&cfg, enemy).effective(enemy)
         }
     }
 }
@@ -2267,6 +2302,10 @@ pub fn evaluate_shot(
                 let cfg = configure(base, &ord, &o2);
                 shot_damage_pellet(&cfg, enemy)
             }
+            GoalKind::PelletCold => {
+                let cfg = configure_cold(base, &ord, &o2);
+                shot_damage_pellet_cold(&cfg, enemy)
+            }
             _ => {
                 let cfg = configure(base, &ord, &o2);
                 shot_damage_full(&cfg, enemy)
@@ -2297,11 +2336,16 @@ pub fn evaluate_build(
 ) -> BestBuild {
     let o2 = opts_with_enemy(opts, enemy);
     let kind = goal_kind(goal);
-    if kind == GoalKind::Ttk {
+    if kind == GoalKind::Ttk || kind == GoalKind::TtkDirect {
+        let direct = kind == GoalKind::TtkDirect;
         let mut best: Option<BestBuild> = None;
         for ord in orderings(mods, Some(base)) {
             let cfg = configure(base, &ord, &o2);
-            let ev = engage(&cfg, enemy, env);
+            let ev = if direct {
+                engage_direct(&cfg, enemy, env)
+            } else {
+                engage(&cfg, enemy, env)
+            };
             let sc = ev.rate;
             let is_better = match &best {
                 None => true,
@@ -2318,7 +2362,11 @@ pub fn evaluate_build(
         }
         return best.unwrap_or_else(|| {
             let cfg = configure(base, mods, &o2);
-            let ev = engage(&cfg, enemy, env);
+            let ev = if direct {
+                engage_direct(&cfg, enemy, env)
+            } else {
+                engage(&cfg, enemy, env)
+            };
             let sc = ev.rate;
             BestBuild {
                 cfg,
@@ -2416,6 +2464,11 @@ pub fn finish(
         let cfg_cold = configure_cold(&ctx.base, &ord, &opts_full);
         shot_damage_cold(&cfg_cold, &ctx.enemy)
     };
+    let shot_pellet_cold = {
+        let ord = built.mods.clone();
+        let cfg_cold = configure_cold(&ctx.base, &ord, &opts_full);
+        shot_damage_pellet_cold(&cfg_cold, &ctx.enemy)
+    };
     BuildResult {
         w: ctx.w.clone(),
         e: ctx.e.clone(),
@@ -2440,6 +2493,7 @@ pub fn finish(
         shot_full,
         shot_cold,
         shot_pellet,
+        shot_pellet_cold,
     }
 }
 
