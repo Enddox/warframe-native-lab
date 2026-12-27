@@ -8,7 +8,7 @@ Aplicación de escritorio **100 % Rust** para consultar armas de Warframe, optim
 
 **[⬇ Descargar la última versión (Releases)](https://github.com/Enddox/warframe-native-lab/releases/latest)** · gratuita y de código abierto (licencia MIT).
 
-1. Descarga `WarframeNativeLab-v1.2.0-windows-x64.zip` (o el `.exe` directo).
+1. Descarga `WarframeNativeLab-v1.2.1-windows-x64.zip` (o el `.exe` directo).
 2. Descomprime la carpeta (o guarda el `.exe` donde quieras) y ejecuta **`warframe-native.exe`**.
 3. No requiere instalación, cuenta ni conexión a internet. En Windows puede aparecer el aviso de SmartScreen por ser un ejecutable sin firma comercial: pulsa «Más información → Ejecutar de todas formas».
 4. En otros sistemas (Linux/macOS) o si prefieres compilarlo tú mismo, sigue las instrucciones de [Ejecutar](#ejecutar): necesitas Rust 1.95 o superior.
@@ -133,7 +133,7 @@ El detalle completo está en [`docs/model.md`](docs/model.md). En resumen:
 - `crates/core/tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
 - `crates/core/tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye un snapshot estricto de Skana + Pressure Point forzado contra la web.
 - `crates/core/tests/web_engine_arcane_info.rs`: 6 pruebas que comparan los textos de arcanos con la lógica de la webapp.
-- `crates/core/tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, límites por clase, conversión de Facción ×1.36–1.74 → +36–74 %, signo de Retroceso, selectores de elemento/facción, mapeo `status_damage`/`weak_point_*` al motor y efecto en DPS; más 2 tests unitarios en `riven_stats.rs`.
+- `crates/core/tests/riven_stats.rs`: 8 pruebas de las 36 estadísticas de Riven, límites por clase, conversión de Facción ×1.36–1.74 → +36–74 %, signo de Retroceso, selectores de elemento/facción, mapeo `status_damage`/`weak_point_*` al motor y efecto en DPS, y valores fuera de rango como avisos no bloqueantes (mensaje con signo correcto); más 2 tests unitarios en `riven_stats.rs`.
 - `crates/core/tests/riven_ranking.rs`: pruebas de los rangos exactos por forma de tirada, cancelación, ranking en modo **Solo Riven** (rápido, se ejecuta siempre) y una prueba completa del modo **Con build** (ignorada por lenta; se ejecuta en release con `--ignored`, ~40 s) del ranking de Strun Wraith contra Lancer: orden de positivas, legalidad de combinaciones, orden de negativas y Riven recomendado.
 - `crates/core/tests/shot_goals.rs`: 3 pruebas de los objetivos de disparo: lista de objetivos y mapeo de claves; daño de un disparo con stacks completos frente a primer disparo en frío (Argon Scope ignorado en frío, Galvanized Chamber al +80 % estático en frío y +230 % con stacks, Critical Delay mejora el disparo pese a su −20 % cadencia); optimizador con biblioteca reducida comprobando que cada objetivo elige una build al menos tan buena como las de los otros objetivos bajo su propia métrica, y equivalencia `score_for_goal` / `evaluate_build` / `evaluate_shot`.
 - `crates/core/tests/engine.rs`: 9 pruebas históricas del motor antiguo (datos, catálogo, analítico, optimizador, Riven, exhaustiva).

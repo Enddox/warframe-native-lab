@@ -13,6 +13,17 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.2.1",
+        date: "27 dic 2026",
+        title: "Versión 1.2.1 — Rivens fuera de rango sin bloqueo",
+        body: &[
+            "Los valores de Riven fuera de los rangos publicados en la wiki ya no bloquean Build ni Comparador de Rivens: se muestran como aviso ámbar y se aplican tal cual al motor (los rangos de la wiki pueden no cubrir todos los rolls reales).",
+            "Solo bloquean los errores reales: falta de selector de elemento o facción, valores no finitos o una estadística que no existe para la clase de arma.",
+            "El aviso de rango conserva el signo del valor (p. ej. -31.3 % en vez de 31.3 %) y la nota del formulario indica que se esperan valores a rango máximo (8) y que los avisos no bloquean el cálculo.",
+            "58 tests de core + 1 doctest + 16 unitarios de app + 11 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.2.0",
         date: "27 dic 2026",
         title: "Versión 1.2 — Ranking Riven, daño por disparo y buscador",

@@ -1,6 +1,6 @@
 # Camino a 1.0 — paridad con la webapp
 
-La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado). La versión **`1.1.0` (26-dic-2026)** añade el formulario de Rivens completo (36 estadísticas con rangos por clase y validación). La versión **`1.2.0` (27-dic-2026)** añade el **Ranking Riven** (con modos Con build / Solo Riven y ranking de positivas, combinaciones, negativas y Riven recomendado), los **objetivos de daño por disparo** (stacks completos y primer disparo en frío) en Build y Ranking, el **buscador en desplegables**, el **enemigo personalizable** en Ranking Riven y notas automáticas de bloqueo/métrica.
+La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la webapp (fidelidad numérica verificada con los fixtures) y ofrece las mismas herramientas y flujos que `warframe-autobuild`. La versión **`1.0.0` (25-dic-2026)** queda certificada con todos los criterios de aceptación de este documento cumplidos (ver commits de la Fase 5 y la sección Estado). La versión **`1.1.0` (26-dic-2026)** añade el formulario de Rivens completo (36 estadísticas con rangos por clase y validación). La versión **`1.2.0` (27-dic-2026)** añade el **Ranking Riven** (con modos Con build / Solo Riven y ranking de positivas, combinaciones, negativas y Riven recomendado), los **objetivos de daño por disparo** (stacks completos y primer disparo en frío) en Build y Ranking, el **buscador en desplegables**, el **enemigo personalizable** en Ranking Riven y notas automáticas de bloqueo/métrica. La versión **`1.2.1` (27-dic-2026)** corrige Auto arcanos/Auto Progenitor y hace que los valores de Riven fuera de rango sean avisos no bloqueantes (se aplican tal cual) conservando el signo en el mensaje.
 
 ## Criterios de aceptación para 1.0
 
@@ -39,7 +39,7 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
   - Caso 3 Soma Prime: DPS 1525,218051 · directo 1123,972735 · DoT 401,245316 · tasa 24 · crítico 5,2 · TTK 13,864756.
   - Caso 4 Lex Prime: DPS 1783,912870 · directo 1319,823113 · DoT 464,089757 · tasa 2,08 · crítico 2,21 · TTK 12,794810.
   - Caso 5 Skana Prime: DPS 908,826048 · directo 198,835601 · DoT 709,990447 · tasa 1,3 · crítico 3,25368 · TTK 23,503456.
-- `cargo test --workspace`: 57 tests de core (2 unitarios de `riven_stats` + 9 de `engine` + 3 de `riven_ranking` [+1 smoke de modo con build ignorado que se ejecuta en release] + 7 de `riven_stats` + 3 de `shot_goals` + 6 de `web_engine_arcane_info` + 1 de paridad analítica + 25 de optimizador/marginales + 1 snapshot `fightSim`), 1 doctest, 16 tests unitarios de app y 11 tests de UI `egui_kittest`; todos pasan. El smoke completo de ranking (modo con build y TTK) en release pasa en ~35–40 s.
+- `cargo test --workspace`: 58 tests de core (2 unitarios de `riven_stats` + 9 de `engine` + 3 de `riven_ranking` [+1 smoke de modo con build ignorado que se ejecuta en release] + 8 de `riven_stats` + 3 de `shot_goals` + 6 de `web_engine_arcane_info` + 1 de paridad analítica + 25 de optimizador/marginales + 1 snapshot `fightSim`), 1 doctest, 16 tests unitarios de app y 11 tests de UI `egui_kittest`; todos pasan. El smoke completo de ranking (modo con build y TTK) en release pasa en ~35–40 s.
 - Verificación de la ampliación de Rivens: las 36 stats están en el formulario de Build y del comparador con rangos por clase, validación de límites (probada para los extremos de cada intervalo en las 5 clases), mapeo `status_damage`/`weak_point_damage`/`weak_point_crit` → `sdmg`/`wpd`/`wpcc` con efecto comprobado en el DPS exacto, y error de rango visible en `egui_kittest`.
 - Verificación puntual en release de los flujos Auto: Skana + Auto arcanos elige `Melee Retaliation` (23,7 s para 13 candidatos, TTK 4,29 s); Kuva Nukor + Auto Progenitor elige `Cold` (15,5 s, TTK 0,37 s).
 
@@ -79,8 +79,8 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
 
 ## Estado
 
-- **Versión `1.2.0`** en Cargo y en la app (release actual). Checklist de 1.0 completo; 1.1.0 (Rivens completos) y 1.2.0 (Ranking Riven, objetivos de disparo, buscador) publicadas.
-- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con releases públicos `v1.0.0`, `v1.1.0` y `v1.2.0` (Windows x64 + código fuente, licencia MIT).
+- **Versión `1.2.1`** en Cargo y en la app (release actual). Checklist de 1.0 completo; 1.1.0 (Rivens completos), 1.2.0 (Ranking Riven, objetivos de disparo, buscador) y 1.2.1 (avisos de Riven no bloqueantes y fix de Auto arcanos/Progenitor) publicadas.
+- Rama `main` publicada en [Enddox/warframe-native-lab](https://github.com/Enddox/warframe-native-lab) con releases públicos `v1.0.0`, `v1.1.0`, `v1.2.0` y `v1.2.1` (Windows x64 + código fuente, licencia MIT).
 
 ## Ampliación posterior a 1.0 (publicada hasta 1.2.0)
 
@@ -104,3 +104,4 @@ La app nativa `warframe-autobuild-rs` usa el **motor exacto** portado de la weba
   - Límites: tasa/TTK analítica de `engage` (sin `fightSim`/IC extra por candidato), combinaciones limitadas al pool de mejores stats, resultados dependientes del objetivo; no es una tasación de mercado.
 - [x] **Corrección Auto arcanos / Auto Progenitor**: `score_better` trataba `-∞` como referencia inicial con tolerancia infinita (`NaN`) y nunca aceptaba al primer candidato, devolviendo «No hay candidatos para los arcanos automáticos»; ahora gestiona valores no finitos y los bucles aceptan el primer candidato (`best.is_none() || ...`). Test en `shot_goals.rs` y verificado en la app real (Strun Wraith + Auto arcanos elige Primary Overcharge).
 - [x] **Publicada la versión `1.2.0`** (27-dic-2026): bump de versión, changelog/README/PARITY/Info actualizados, binario Windows x64 + ZIP con README y licencia, tag `v1.2.0` y release en GitHub.
+- [x] **Publicada la versión `1.2.1`** (27-dic-2026): valores de Riven fuera de rango como avisos ámbar no bloqueantes (`RivenIssue.blocking = false`, se aplican tal cual), mensaje con signo correcto (`-31.3 %`), nota de rango máximo (8); fix de Auto arcanos/Auto Progenitor incluido en el binario; 58 tests de core + 1 doctest + 16 de app + 11 de UI; tag `v1.2.1` y release en GitHub.

@@ -32,7 +32,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                 badge(ui, "Rust nativo", GREEN);
                 badge(ui, "Rayon", GOLD);
                 badge(ui, "Datos 21-dic-2026", MUTED);
-                badge(ui, "v1.2.0 · Ranking Riven y daño por disparo", GREEN);
+                badge(ui, "v1.2.1 · Avisos Riven no bloqueantes", GREEN);
             });
             ui.add_space(14.0);
 

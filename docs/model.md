@@ -79,7 +79,7 @@ El ranking usa el objetivo elegido: `dps` puntúa con la tasa/TTK analítica de 
 - `tests/web_engine_parity.rs`: fixture `engineCases` con 5 casos y 40 comprobaciones (DPS, directo, DoT, crítico y cadencia) con tolerancia de 12/9 dígitos.
 - `tests/web_engine_combat_parity.rs`: snapshot de `fightSim` con semilla fija (Strun Wraith, semilla 12345, T = 12, 4 runs): `mean`, `kills` y `procs` con tolerancia de 12 dígitos.
 - `tests/web_engine_optimizer_parity.rs`: 25 pruebas de optimizador, `finish`, contribuciones, búsqueda exhaustiva, marginales, precisión, comparador de Rivens y buff report; incluye snapshot estricto de Skana + Pressure Point forzado contra la web.
-- `tests/riven_stats.rs`: 7 pruebas de las 36 estadísticas de Riven, rangos por clase, límites, signo de Retroceso, porcentaje de Facción, selectores y mapeo al motor; más 2 tests unitarios en `riven_stats.rs`.
+- `tests/riven_stats.rs`: 8 pruebas de las 36 estadísticas de Riven, rangos por clase, límites, signo de Retroceso, porcentaje de Facción, selectores, mapeo al motor y avisos no bloqueantes para valores fuera de rango; más 2 tests unitarios en `riven_stats.rs`.
 - `tests/riven_ranking.rs`: pruebas de rangos por forma, cancelación, ranking completo en modo Solo Riven y smoke completo en modo Con build (ignorado por lento, se ejecuta en release) del ranking de Strun Wraith.
 - `tests/shot_goals.rs`: 3 pruebas de los objetivos de disparo (claves/etiquetas, stacks completos vs primer disparo en frío en Argon Scope/Galvanized Chamber/Critical Delay, y optimizador por objetivo con biblioteca reducida + consistencia `score_for_goal`/`evaluate_build`/`evaluate_shot`).
 - `examples/web_engine_audit.rs`: auditoría de los 5 casos del fixture con el motor exacto.
