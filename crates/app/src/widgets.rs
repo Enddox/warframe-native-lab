@@ -575,9 +575,9 @@ pub fn riven_form(ui: &mut egui::Ui, r: &mut RivenStats, class: RivenClass) -> b
     let mut changed = r.retain_class(class);
     ui.label(
         RichText::new(format!(
-            "Clase de Riven: {} · rangos normalizados 1.20× · introduce los valores tal como los \
-             muestra el juego. En gris: el motor de daño de un objetivo no aplica ese atributo al DPS \
-             (se guarda y valida igualmente).",
+            "Clase de Riven: {} · rangos normalizados 1.20× · introduce los valores del Riven a \
+             rango máximo (8) tal como los muestra el juego. En gris: el motor de daño de un objetivo \
+             no aplica ese atributo al DPS (se guarda y valida igualmente).",
             class.label()
         ))
         .size(10.5)

@@ -310,3 +310,38 @@ fn modeled_extended_stats_change_exact_engine_dps() {
         "combined Viral elemental + faction should raise DPS"
     );
 }
+
+#[test]
+fn negative_out_of_range_message_keeps_the_minus_sign_and_shows_ranges() {
+    // Shotgun Fire Rate negative legal range is -89.1..-48.1 at max rank: -31.3 is too small.
+    let issues = validate_riven_stats(RivenClass::Shotgun, &stats_with("fr", -31.3));
+    let msg = issues
+        .iter()
+        .find(|i| i.field == "fr")
+        .map(|i| i.message.clone())
+        .expect("fr issue");
+    assert!(
+        msg.contains("-31.3 %"),
+        "message lost the minus sign: {msg}"
+    );
+    assert!(
+        !msg.contains(": 31.3 %"),
+        "message lost the minus sign: {msg}"
+    );
+    assert!(
+        msg.contains("-89.1 a -48.1"),
+        "message should show malus range: {msg}"
+    );
+    assert!(
+        msg.contains("+72.9 a +147"),
+        "message should show bonus range: {msg}"
+    );
+    assert!(
+        msg.contains("rango máximo (8)"),
+        "message should mention max rank: {msg}"
+    );
+
+    // Legal negatives are accepted, and -31.3 is valid for Melee attack speed.
+    assert!(validate_riven_stats(RivenClass::Shotgun, &stats_with("fr", -55.0)).is_empty());
+    assert!(validate_riven_stats(RivenClass::Melee, &stats_with("fr", -31.3)).is_empty());
+}

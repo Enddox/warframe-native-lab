@@ -840,7 +840,13 @@ pub struct RivenIssue {
 }
 
 fn fmt_value(v: f64, unit: &str) -> String {
-    let sign = if v > 0.0 { "+" } else { "" };
+    let sign = if v > 0.0 {
+        "+"
+    } else if v < 0.0 {
+        "-"
+    } else {
+        ""
+    };
     match unit {
         "" => format!("{sign}{}", fmt_num(v)),
         "%" => format!("{sign}{} %", fmt_num(v)),
@@ -886,7 +892,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                 issues.push(RivenIssue {
                     field: "elv",
                     message: format!(
-                        "{}: {} fuera de rango para {} ({}); válido: {}.",
+                        "{}: {} fuera de rango para {} ({}); válido a rango máximo (8): {}.",
                         def.label,
                         fmt_value(v, def.unit),
                         el,
@@ -912,7 +918,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
                 issues.push(RivenIssue {
                     field: "facv",
                     message: format!(
-                        "{}: {} fuera de rango para {}; válido: {}.",
+                        "{}: {} fuera de rango para {}; válido a rango máximo (8): {}.",
                         def.label,
                         fmt_value(v, def.unit),
                         fac,
@@ -938,7 +944,7 @@ pub fn validate_riven_stats(class: RivenClass, r: &RivenStats) -> Vec<RivenIssue
             issues.push(RivenIssue {
                 field: def.key,
                 message: format!(
-                    "{}: {} fuera de rango para {}; válido: {}.",
+                    "{}: {} fuera de rango para {}; válido a rango máximo (8): {}.",
                     def.label,
                     fmt_value(v, def.unit),
                     class.label(),
