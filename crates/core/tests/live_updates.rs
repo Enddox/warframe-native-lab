@@ -188,6 +188,61 @@ fn ranking_live_emits_top5_and_negative_phase() {
 }
 
 #[test]
+fn shot_goal_near_tied_candidates_sort_without_panic() {
+    // Regression: Daño por disparo + Auto arcanos + Primary Crux + Riven on Strun Wraith against
+    // a custom Neutralyst (shield + armor + weak points). Shot-damage candidates include many
+    // near-tied scores; the fuzzy `better_rate` comparator is not transitive and used to make
+    // Rust's sort panic ("comparison function does not correctly implement a total order").
+    let cat = catalog().expect("catalog");
+    let w = cat.weapon("Primary", "Strun Wraith").expect("weapon");
+    let mut st =
+        BuildState::for_weapon(&cat, "Primary", "Strun Wraith", w.main_idx).expect("state");
+    st.goal = GOAL_SHOT.to_string();
+    st.t = 60.0;
+    st.cond = true;
+    st.weak = 25.0;
+    st.reload = true;
+    st.level = 100.0;
+    st.eximus = true;
+    st.sp = true;
+    st.shield_mech = true;
+    st.custom = EnemyConfig {
+        faction: "Neutralyst".into(),
+        health: 300.0,
+        shield: 500.0,
+        armor: 500.0,
+        cap: 0.0,
+        base: 1.0,
+    };
+    st.inc = [1, 1, 1];
+    st.arc = "Primary Crux".to_string();
+    st.arc_state = model::auto_arc_condition_state(&model::ArcaneState::default());
+    st.rv = riven(&[("cd", "145.7"), ("ms", "191"), ("rl", "-31.3")], "");
+    let ctx = model::context(&cat, &w, st.idx, &st);
+    let mut env = json!({});
+    let mut live = Vec::new();
+    let chosen =
+        model::optimize_with_live(&ctx, &ctx.lib, &mut env, false, &mut |lb| live.push(lb));
+    assert_eq!(chosen.len(), 8, "expected a full 8-mod build");
+    let score = model::score_for_goal(
+        &ctx.base,
+        &chosen,
+        &ctx.enemy,
+        &env,
+        GOAL_SHOT,
+        &ctx.opts.to_json(),
+    );
+    assert!(
+        score.is_finite() && score > 0.0,
+        "finite shot score: {score}"
+    );
+    assert!(
+        live.last()
+            .is_some_and(|l| l.phase == "Final" && !l.provisional)
+    );
+}
+
+#[test]
 fn compare_live_emits_both_sides_and_comparing_phase() {
     let cat = catalog().expect("catalog");
     let w = cat.weapon("Primary", "Strun Wraith").expect("weapon");

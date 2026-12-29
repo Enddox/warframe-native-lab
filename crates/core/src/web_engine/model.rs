@@ -2101,13 +2101,17 @@ fn better_rate(a: f64, b: f64) -> bool {
     better(&[a], &[b])
 }
 
+/// Strict total order for sorting candidate scores (best first). Finite scores compare by exact
+/// numeric value (`total_cmp`); NaN sorts last. Using the fuzzy `better_rate` directly as a sort
+/// comparator is NOT transitive (two scores within 1e-9 tolerance are "equal" even if a third
+/// score separates them), which makes Rust's sort panic with "comparison function does not
+/// correctly implement a total order" on large near-tied candidate sets (e.g. shot-damage goals).
 fn cmp_rate(a: f64, b: f64) -> std::cmp::Ordering {
-    if better_rate(a, b) {
-        std::cmp::Ordering::Less
-    } else if better_rate(b, a) {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        (false, false) => b.total_cmp(&a),
     }
 }
 
@@ -3541,15 +3545,7 @@ where
                 (cand.clone(), best_sc.unwrap_or(-1.0))
             })
             .collect();
-        ranked.sort_by(|a, b| {
-            if better_rate(a.1, b.1) {
-                std::cmp::Ordering::Less
-            } else if better_rate(b.1, a.1) {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        ranked.sort_by(|a, b| cmp_rate(a.1, b.1));
         rest = ranked.into_iter().map(|(m, _)| m).collect();
     }
     let take = k.saturating_sub(pool.len() as i64).max(0) as usize;
