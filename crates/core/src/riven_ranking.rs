@@ -18,6 +18,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -38,6 +40,129 @@ pub struct RankingProgress {
     pub stage: &'static str,
     pub done: usize,
     pub total: usize,
+}
+
+/// Live base build shown while the ranking computes its no-Riven baseline.
+#[derive(Debug, Clone, Default)]
+pub struct RankingLiveBase {
+    pub mods: Vec<String>,
+    pub score: f64,
+    pub provisional: bool,
+}
+
+/// One provisional leaderboard row (positive stat, legal combination or negative roll).
+#[derive(Debug, Clone, Default)]
+pub struct RankingLiveEntry {
+    /// Riven stats summary, e.g. `Daño +150 % · Multishot +120 %`.
+    pub title: String,
+    /// Category/context, e.g. `Combinación +2 -1`.
+    pub detail: String,
+    /// Objective value (rate for TTK goals, effective damage for shot goals).
+    pub score: f64,
+    /// Percent change of this candidate versus the base build.
+    pub gain_pct: f64,
+    /// Optimized mod names for this candidate's build.
+    pub mods: Vec<String>,
+}
+
+/// Live snapshot of the Riven stat ranking (top 5 provisional candidates and/or base build).
+#[derive(Debug, Clone, Default)]
+pub struct RankingLive {
+    pub phase: &'static str,
+    pub goal: String,
+    pub base: Option<RankingLiveBase>,
+    pub entries: Vec<RankingLiveEntry>,
+}
+
+struct LiveBoardInner {
+    entries: Vec<RankingLiveEntry>,
+    last_emit: Option<Instant>,
+}
+
+/// Thread-safe throttled top-5 board (max ~5 emissions/s) shared by the parallel candidate loops.
+struct LiveBoard<'a> {
+    inner: Mutex<LiveBoardInner>,
+    phase: &'static str,
+    goal: String,
+    base: Option<RankingLiveBase>,
+    on_live: &'a (dyn Fn(RankingLive) + Sync),
+}
+
+impl<'a> LiveBoard<'a> {
+    fn new(
+        phase: &'static str,
+        goal: String,
+        base: Option<RankingLiveBase>,
+        on_live: &'a (dyn Fn(RankingLive) + Sync),
+    ) -> Self {
+        Self {
+            inner: Mutex::new(LiveBoardInner {
+                entries: Vec::new(),
+                last_emit: None,
+            }),
+            phase,
+            goal,
+            base,
+            on_live,
+        }
+    }
+
+    fn snapshot(&self, entries: Vec<RankingLiveEntry>) -> RankingLive {
+        RankingLive {
+            phase: self.phase,
+            goal: self.goal.clone(),
+            base: self.base.clone(),
+            entries,
+        }
+    }
+
+    fn emit_current(&self) {
+        let entries = self
+            .inner
+            .lock()
+            .map(|g| g.entries.clone())
+            .unwrap_or_default();
+        (self.on_live)(self.snapshot(entries));
+    }
+
+    fn push(&self, entry: RankingLiveEntry) {
+        let mut g: MutexGuard<'_, LiveBoardInner> = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let qualifies = g.entries.len() < 5
+            || g.entries
+                .last()
+                .map(|last| entry.score > last.score)
+                .unwrap_or(true);
+        if !qualifies {
+            return;
+        }
+        let pos = g
+            .entries
+            .iter()
+            .position(|e| entry.score > e.score)
+            .unwrap_or(g.entries.len());
+        g.entries.insert(pos, entry);
+        g.entries.truncate(5);
+        let now = Instant::now();
+        let emit = match g.last_emit {
+            None => true,
+            Some(t) => now.duration_since(t).as_millis() >= 200,
+        };
+        if emit {
+            g.last_emit = Some(now);
+            let entries = g.entries.clone();
+            drop(g);
+            (self.on_live)(self.snapshot(entries));
+        }
+    }
+}
+
+fn mods_names(mods: &[Value]) -> Vec<String> {
+    mods.iter()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
 }
 
 /// How the ranking measures each candidate Riven.
@@ -529,6 +654,19 @@ pub fn rank_riven_stats(
     on_progress: &(dyn Fn(RankingProgress) + Sync),
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<Option<RivenRankingReport>, String> {
+    rank_riven_stats_live(cat, base, mode, on_progress, &|_| {}, cancelled)
+}
+
+/// Like [`rank_riven_stats`], also emitting [`RankingLive`] snapshots (base build and provisional
+/// top 5) while the ranking runs.
+pub fn rank_riven_stats_live(
+    cat: &WebCatalog,
+    base: &BuildState,
+    mode: RankingMode,
+    on_progress: &(dyn Fn(RankingProgress) + Sync),
+    on_live: &(dyn Fn(RankingLive) + Sync),
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<RivenRankingReport>, String> {
     let Some(w) = base.w.clone() else {
         return Err("Selecciona un arma válida.".to_string());
     };
@@ -557,10 +695,41 @@ pub fn rank_riven_stats(
     });
     let base_ctx = model::context(cat, &w, idx, &base);
     let goal = base.goal.clone();
+    let goal_key = if goal.is_empty() {
+        model::GOAL_DPS.to_string()
+    } else {
+        goal.clone()
+    };
     let (baseline, baseline_mods, enemy) = match mode {
         RankingMode::WithBuild => {
             let mut env = json!({});
-            let base_chosen = model::optimize(&base_ctx, &base_ctx.lib, &mut env, false);
+            let mut last_base_emit: Option<Instant> = None;
+            let mut base_live = |lb: model::LiveBuild| {
+                let now = Instant::now();
+                if let Some(t) = last_base_emit {
+                    if now.duration_since(t).as_millis() < 200 {
+                        return;
+                    }
+                }
+                last_base_emit = Some(now);
+                on_live(RankingLive {
+                    phase: base_stage,
+                    goal: goal_key.clone(),
+                    base: Some(RankingLiveBase {
+                        mods: lb.mods,
+                        score: lb.score,
+                        provisional: lb.provisional,
+                    }),
+                    entries: Vec::new(),
+                });
+            };
+            let base_chosen = model::optimize_with_live(
+                &base_ctx,
+                &base_ctx.lib,
+                &mut env,
+                false,
+                &mut base_live,
+            );
             let base_res = model::finish(cat, &base_ctx, &base_chosen, None);
             let mods: Vec<String> = base_res
                 .chosen
@@ -579,6 +748,12 @@ pub fn rank_riven_stats(
             (out, mods, base_res.enemy.clone())
         }
         RankingMode::RivenOnly => {
+            on_live(RankingLive {
+                phase: base_stage,
+                goal: goal_key.clone(),
+                base: None,
+                entries: Vec::new(),
+            });
             let out = fast_bare_baseline(&base_ctx);
             (out, Vec::new(), base_ctx.enemy.clone())
         }
@@ -587,6 +762,15 @@ pub fn rank_riven_stats(
     let baseline_rate = baseline.rate;
     let baseline_ttk = baseline.ttk;
     let baseline_shot = baseline.shot;
+    let live_base = if mode == RankingMode::WithBuild {
+        Some(RankingLiveBase {
+            mods: baseline_mods.clone(),
+            score: baseline_score,
+            provisional: false,
+        })
+    } else {
+        None
+    };
     let pool = enemy.get("pool").and_then(Value::as_f64).unwrap_or(0.0);
     let baseline_dps = pool * baseline_rate;
     let enemy_name = enemy
@@ -636,6 +820,13 @@ pub fn rank_riven_stats(
         done: 0,
         total: positive_jobs.len(),
     });
+    let board = LiveBoard::new(
+        "Stats positivas y combinaciones",
+        goal_key.clone(),
+        live_base.clone(),
+        on_live,
+    );
+    board.emit_current();
     let pos_done = AtomicUsize::new(0);
     let pos_results: Vec<Option<ExactPos>> = positive_jobs
         .par_iter()
@@ -653,6 +844,14 @@ pub fn rank_riven_stats(
                 total: positive_jobs.len(),
             });
             let gain_pct = pct_change(out.score, baseline_score);
+            let mods = mods_names(&out.chosen);
+            board.push(RankingLiveEntry {
+                title: format!("{} {}", cand.label, format_value(value, cand.unit)),
+                detail: "Stat positiva".to_string(),
+                score: out.score,
+                gain_pct,
+                mods: mods.clone(),
+            });
             Some(ExactPos {
                 cand: cand.clone(),
                 value,
@@ -841,6 +1040,19 @@ pub fn rank_riven_stats(
                 })
                 .collect();
             let gain_pct = pct_change(out.score, baseline_score);
+            let mods = mods_names(&out.chosen);
+            let title = entries
+                .iter()
+                .map(|(c, v)| format!("{} {}", c.label, format_value(*v, c.unit)))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            board.push(RankingLiveEntry {
+                title,
+                detail: format!("Combinación {}", shape.label()),
+                score: out.score,
+                gain_pct,
+                mods: mods.clone(),
+            });
             Some(ExactCombo {
                 rank: PositiveComboRank {
                     shape: *shape,
@@ -969,6 +1181,13 @@ pub fn rank_riven_stats(
             done: 0,
             total: neg_jobs.len(),
         });
+        let neg_board = LiveBoard::new(
+            "Stats negativas",
+            goal_key.clone(),
+            live_base.clone(),
+            on_live,
+        );
+        neg_board.emit_current();
         let neg_done = AtomicUsize::new(0);
         let neg_results: Vec<NegativeStatRank> = neg_jobs
             .par_iter()
@@ -991,6 +1210,17 @@ pub fn rank_riven_stats(
                 });
                 let penalty_best = pct_change(out_best.score, ref_score);
                 let penalty_worst = pct_change(out_worst.score, ref_score);
+                neg_board.push(RankingLiveEntry {
+                    title: format!(
+                        "{} {}",
+                        job.cand.label,
+                        format_value(job.best, job.cand.unit)
+                    ),
+                    detail: "Negativo · mejor tirada sobre la mejor combinación".to_string(),
+                    score: out_best.score,
+                    gain_pct: pct_change(out_best.score, baseline_score),
+                    mods: mods_names(&out_best.chosen),
+                });
                 let mut notes: Vec<String> = Vec::new();
                 if job.cand.stat_key == "facv" {
                     if !enemy_bonus.is_empty() && job.cand.faction == enemy_bonus {

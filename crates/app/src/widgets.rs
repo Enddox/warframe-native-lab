@@ -656,6 +656,19 @@ pub fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
         });
 }
 
+/// Compact live-view list of mod names (or a muted placeholder while no build is available yet).
+pub fn live_mods(ui: &mut egui::Ui, mods: &[String]) {
+    if mods.is_empty() {
+        ui.label(RichText::new("Sin mods todavía…").size(12.0).color(MUTED));
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            for m in mods {
+                badge(ui, m, CYAN);
+            }
+        });
+    }
+}
+
 pub fn stat_line(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).color(MUTED));

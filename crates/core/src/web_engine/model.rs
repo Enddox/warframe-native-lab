@@ -248,6 +248,20 @@ pub fn goals() -> Vec<(&'static str, &'static str, &'static str)> {
     ]
 }
 
+#[derive(Debug, Clone)]
+pub struct LiveBuild {
+    /// User-facing phase label of the optimization/search.
+    pub phase: &'static str,
+    /// Full build mod names (fixed + chosen) in evaluation order.
+    pub mods: Vec<String>,
+    /// Objective value: `rate` (kills/s) for TTK goals, effective direct damage for shot goals.
+    pub score: f64,
+    /// Objective key (`dps`, `ttk_direct`, `shot`, `shot_cold`, `pellet`, `pellet_cold`).
+    pub goal: String,
+    /// True while the build can still be replaced (coarse/partial leader).
+    pub provisional: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Budget {
     Fast,
@@ -2870,6 +2884,18 @@ impl<'a> Optimizer<'a> {
 /// `env` is mutated exactly like the TS reference (`env.T` defaults to `ctx.T || 60`,
 /// `env.shieldMech` defaults to `ctx.shieldMech`). `thorough` mirrors `flags.thorough`.
 pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bool) -> Vec<Value> {
+    optimize_with_live(ctx, lib, env, thorough, &mut |_| {})
+}
+
+/// Like [`optimize`], emitting a [`LiveBuild`] snapshot at each optimization milestone
+/// (analytic beam, fine re-score, polish, discrete screen and final Monte Carlo leader).
+pub fn optimize_with_live<L: FnMut(LiveBuild)>(
+    ctx: &BuildContext,
+    lib: &[Value],
+    env: &mut Value,
+    thorough: bool,
+    on_live: &mut L,
+) -> Vec<Value> {
     if !env.is_object() {
         *env = json!({});
     }
@@ -2913,6 +2939,35 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         slots_free,
         lib_pool,
     };
+    let goal_key = if ctx.goal.is_empty() {
+        GOAL_DPS.to_string()
+    } else {
+        ctx.goal.clone()
+    };
+    let fixed_names: Vec<String> = fixed.iter().map(|m| mod_name(m).to_string()).collect();
+    let live_free =
+        |on_live: &mut L, phase: &'static str, free: &[Value], score: f64, provisional: bool| {
+            let mut names = fixed_names.clone();
+            names.extend(free.iter().map(|m| mod_name(m).to_string()));
+            on_live(LiveBuild {
+                phase,
+                mods: names,
+                score,
+                goal: goal_key.clone(),
+                provisional,
+            });
+        };
+    let live_full =
+        |on_live: &mut L, phase: &'static str, full: &[Value], score: f64, provisional: bool| {
+            let names: Vec<String> = full.iter().map(|m| mod_name(m).to_string()).collect();
+            on_live(LiveBuild {
+                phase,
+                mods: names,
+                score,
+                goal: goal_key.clone(),
+                provisional,
+            });
+        };
 
     let shot_goal = goal_kind(&ctx.goal) != GoalKind::Ttk;
     let beam_width = match (shot_goal, thorough) {
@@ -2988,6 +3043,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         };
         beam = sorted.into_iter().take(keep).collect();
     }
+    if let Some(b) = beam.first() {
+        live_free(on_live, "Haz analítico", &b.mods, b.score, true);
+    }
 
     // Re-score more finalists with the accurate continuous model before polishing.
     let fine_scored: Vec<State> = {
@@ -3005,6 +3063,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         v.sort_by(|a, b| cmp_rate(a.score, b.score));
         v
     };
+    if let Some(b) = fine_scored.first() {
+        live_free(on_live, "Re-score fino", &b.mods, b.score, true);
+    }
     let single_polish = (if shot_goal {
         if thorough { 32 } else { 24 }
     } else if thorough {
@@ -3021,6 +3082,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         .map(|c| opt.polish(&c.mods, c.score))
         .collect();
     polished.sort_by(|a, b| cmp_rate(a.score, b.score));
+    if let Some(b) = polished.first() {
+        live_free(on_live, "Pulido", &b.mods, b.score, true);
+    }
 
     // Pair moves on the best candidate.
     if let Some(first) = polished.first().cloned() {
@@ -3069,6 +3133,9 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
             .flat_map_iter(|m| opt.discrete_entries(m))
             .collect();
         screen_entries.sort_by(|a, b| cmp_rate(a.score, b.score));
+        if let Some(first) = screen_entries.first() {
+            live_full(on_live, "Cribado discreto", &first.ord, first.score, true);
+        }
         let mut final_ord: Vec<Value> = if let Some(first) = screen_entries.first() {
             first.ord.clone()
         } else {
@@ -3110,6 +3177,28 @@ pub fn optimize(ctx: &BuildContext, lib: &[Value], env: &mut Value, thorough: bo
         }
         final_ord
     };
+    {
+        let refs: Vec<&Value> = final_ord.iter().collect();
+        let final_score = score_for_goal_refs(
+            &ctx.base,
+            &refs,
+            &ctx.enemy,
+            &opt.env_fine,
+            opt.kind,
+            &opt.o2,
+        );
+        live_full(
+            on_live,
+            if shot_goal {
+                "Final"
+            } else {
+                "Carrera Monte Carlo"
+            },
+            &final_ord,
+            final_score,
+            false,
+        );
+    }
     let final_free: Vec<Value> = final_ord
         .into_iter()
         .filter(|m| !fixed.iter().any(|f| mod_name(f) == mod_name(m)))
@@ -3345,16 +3434,42 @@ fn consider_idx(top: &mut Vec<State>, pool: &[Value], idxs: &[usize], sc: f64) {
     consider(top, &mods, sc);
 }
 
-fn exhaustive_impl<P, C>(
+fn emit_exhaustive_live<L: FnMut(LiveBuild)>(
+    top: &[State],
+    last: &mut Option<f64>,
+    fixed_names: &[String],
+    goal: &str,
+    on_live: &mut L,
+) {
+    let Some(b) = top.first() else {
+        return;
+    };
+    if last.map_or(true, |s| better_rate(b.score, s)) {
+        *last = Some(b.score);
+        let mut names = fixed_names.to_vec();
+        names.extend(b.mods.iter().map(|m| mod_name(m).to_string()));
+        on_live(LiveBuild {
+            phase: "Exhaustiva",
+            mods: names,
+            score: b.score,
+            goal: goal.to_string(),
+            provisional: true,
+        });
+    }
+}
+
+fn exhaustive_impl<P, C, L>(
     ctx: &BuildContext,
     heur_all: &[Value],
     budget: Budget,
     progress: &mut P,
+    on_live: &mut L,
     is_cancelled: &C,
 ) -> (Vec<Value>, ExhaustiveInfo)
 where
     P: FnMut(ExhaustiveProgress),
     C: Fn() -> bool,
+    L: FnMut(LiveBuild),
 {
     let fixed = &ctx.fixed;
     let slots_free = SLOT_COUNT.saturating_sub(fixed.len());
@@ -3457,6 +3572,13 @@ where
     let mut cancelled = false;
     let t0 = Instant::now();
     let mut last_ui = Duration::ZERO;
+    let goal_key = if ctx.goal.is_empty() {
+        GOAL_DPS.to_string()
+    } else {
+        ctx.goal.clone()
+    };
+    let fixed_names: Vec<String> = fixed.iter().map(|m| mod_name(m).to_string()).collect();
+    let mut last_live_score: Option<f64> = None;
     // Evaluate combinations in parallel batches across all cores (Rayon). The batch is scored
     // with `par_iter`, collected in the original enumeration order and fed to `consider`
     // sequentially, so `top`, ties, progress and the final build are identical to a serial scan.
@@ -3491,7 +3613,7 @@ where
         }
         tested += n;
         let now = t0.elapsed();
-        if exhausted || now.saturating_sub(last_ui) > Duration::from_millis(150) {
+        if exhausted || now.saturating_sub(last_ui) > Duration::from_millis(200) {
             last_ui = now;
             // `fraction()` looks at the enumerator state; once it is exhausted it returns 0,
             // so the final (possibly partial) batch reports completion directly.
@@ -3511,6 +3633,7 @@ where
                 r,
                 upper,
             });
+            emit_exhaustive_live(&top, &mut last_live_score, &fixed_names, &goal_key, on_live);
         }
     }
     let mut best = State {
@@ -3557,7 +3680,8 @@ pub fn run_exhaustive(
 ) -> (Vec<Value>, ExhaustiveInfo) {
     let mut progress = |_p: ExhaustiveProgress| {};
     let cancelled = || false;
-    exhaustive_impl(ctx, heur_all, budget, &mut progress, &cancelled)
+    let mut live = |_l: LiveBuild| {};
+    exhaustive_impl(ctx, heur_all, budget, &mut progress, &mut live, &cancelled)
 }
 
 /// Web `startExhaustive` with progress and cancellation callbacks.
@@ -3572,7 +3696,26 @@ where
     P: FnMut(ExhaustiveProgress),
     C: Fn() -> bool,
 {
-    exhaustive_impl(ctx, heur_all, budget, progress, is_cancelled)
+    let mut live = |_l: LiveBuild| {};
+    exhaustive_impl(ctx, heur_all, budget, progress, &mut live, is_cancelled)
+}
+
+/// Like [`run_exhaustive_with`], also emitting the provisional best build found so far
+/// (at the same throttled cadence as progress) through `on_live`.
+pub fn run_exhaustive_live<P, C, L>(
+    ctx: &BuildContext,
+    heur_all: &[Value],
+    budget: Budget,
+    progress: &mut P,
+    on_live: &mut L,
+    is_cancelled: &C,
+) -> (Vec<Value>, ExhaustiveInfo)
+where
+    P: FnMut(ExhaustiveProgress),
+    C: Fn() -> bool,
+    L: FnMut(LiveBuild),
+{
+    exhaustive_impl(ctx, heur_all, budget, progress, on_live, is_cancelled)
 }
 
 /* ---------- cache key / fx text ---------- */

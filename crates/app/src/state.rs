@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use warframe_core::Slot;
 use warframe_core::enemy::EnemyConfig as FormEnemyConfig;
 use warframe_core::riven::RivenStats;
-use warframe_core::riven_ranking::{RankingMode, RankingProgress, RivenRankingReport};
+use warframe_core::riven_ranking::{RankingLive, RankingMode, RankingProgress, RivenRankingReport};
 use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::combat::{FightSimResult, fight_sim};
-use warframe_core::web_engine::compare::{CompareResult, riven_has_stats};
+use warframe_core::web_engine::compare::{CompareLive, CompareResult, riven_has_stats};
 use warframe_core::web_engine::marginal::{MarginalEstimate, MarginalProgress, MarginalVariant};
 use warframe_core::web_engine::model::{
     self, ArcaneState, Budget, BuildAnalysis, BuildResult, BuildState,
@@ -60,6 +60,20 @@ pub struct BuildOutcome {
     pub fight: FightSimResult,
     pub fight_seed: u32,
     pub fight_ms: f64,
+}
+
+/// Live "best build so far" snapshot for the Build page (normal, exhaustive and Auto modes).
+#[derive(Debug, Clone, Default)]
+pub struct BuildLive {
+    pub phase: String,
+    pub mods: Vec<String>,
+    pub score: f64,
+    pub goal: String,
+    pub provisional: bool,
+    /// Current candidate being tried (Auto arcanes/Progenitor).
+    pub current: Option<String>,
+    /// Best outer Auto candidate so far (e.g. "Mejor arcano: ...").
+    pub best_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +173,42 @@ pub fn normalize_goal(goal: &str) -> String {
         model::GoalKind::ShotCold => model::GOAL_SHOT_COLD.to_owned(),
         model::GoalKind::PelletFull => model::GOAL_PELLET.to_owned(),
         model::GoalKind::PelletCold => model::GOAL_PELLET_COLD.to_owned(),
+    }
+}
+
+pub fn is_ttk_goal(goal: &str) -> bool {
+    matches!(
+        model::goal_kind(goal),
+        model::GoalKind::Ttk | model::GoalKind::TtkDirect
+    )
+}
+
+/// Human-readable live metric for an objective value (`score`): TTK seconds and kills/s for
+/// TTK goals, effective direct damage for shot/pellet goals.
+pub fn format_live_metric(goal: &str, score: f64) -> String {
+    if is_ttk_goal(goal) {
+        if score.is_finite() && score > 0.0 {
+            let ttk = 1.0 / score;
+            if ttk >= 600.0 {
+                format!("TTK {:.1} min · {:.3} muertes/s", ttk / 60.0, score)
+            } else {
+                format!("TTK {:.2} s · {:.3} muertes/s", ttk, score)
+            }
+        } else {
+            "TTK —".to_owned()
+        }
+    } else {
+        let label = match model::goal_kind(goal) {
+            model::GoalKind::ShotCold => "Daño del primer disparo",
+            model::GoalKind::PelletFull => "Daño por perdigón",
+            model::GoalKind::PelletCold => "Daño por perdigón en frío",
+            _ => "Daño por disparo",
+        };
+        if score.is_finite() {
+            format!("{label}: {:.1}", score)
+        } else {
+            format!("{label}: —")
+        }
     }
 }
 
@@ -697,37 +747,66 @@ pub fn enemy_presets(cat: &WebCatalog) -> Vec<(String, Value)> {
 ///
 /// Mirrors web `runBuild` in `BuildPage.tsx` (the normal/exhaustive branch only runs when neither
 /// Auto mode is active, exactly like the web page).
-pub fn run_build_job<F>(
+pub fn run_build_job<F, G>(
     cat: &WebCatalog,
     form: &BuildForm,
     exhaustive: bool,
     budget: usize,
     fast: bool,
     mut on_exhaustive_progress: F,
+    mut on_live: G,
 ) -> Result<BuildOutcome, String>
 where
     F: FnMut(ExhaustiveProgress),
+    G: FnMut(BuildLive),
 {
     let (weapon, state) = form.to_web_state(cat, exhaustive, budget)?;
+    let goal_key = if state.goal.is_empty() {
+        model::GOAL_DPS.to_string()
+    } else {
+        state.goal.clone()
+    };
+    let names_of = |mods: &[Value]| -> Vec<String> {
+        mods.iter()
+            .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    let mut final_label: Option<String> = None;
     let (working, result) =
         if state.auto_elem && state.w.is_some() && model::is_adversary_weapon(&weapon.name) {
             let mut best: Option<(BuildResult, String)> = None;
             let mut best_rate = f64::NEG_INFINITY;
-            for el in AUTO_ELEM_CANDIDATES {
+            let total = AUTO_ELEM_CANDIDATES.len();
+            for (ci, el) in AUTO_ELEM_CANDIDATES.iter().enumerate() {
+                let best_label = best.as_ref().map(|(_, e)| format!("Mejor Progenitor: {e}"));
+                on_live(BuildLive {
+                    phase: "Auto Progenitor".to_owned(),
+                    mods: best
+                        .as_ref()
+                        .map(|(r, _)| names_of(&r.chosen))
+                        .unwrap_or_default(),
+                    score: best.as_ref().map(|(r, _)| r.built.score).unwrap_or(0.0),
+                    goal: goal_key.clone(),
+                    provisional: true,
+                    current: Some(format!("Probando Progenitor: {el} ({}/{total})", ci + 1)),
+                    best_label,
+                });
                 let mut trial = state.clone();
-                trial.elem_bonus = el.to_owned();
+                trial.elem_bonus = (*el).to_owned();
                 let bctx = model::context(cat, &weapon, trial.idx, &trial);
                 let mut env = json!({});
+                // Outer Auto flow: do not surface the inner optimize's per-phase snapshots.
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
                 if best.is_none() || model::score_better(r.built.score, best_rate) {
                     best_rate = r.built.score;
-                    best = Some((r, el.to_owned()));
+                    best = Some((r, (*el).to_owned()));
                 }
             }
             let (r, el) = best.ok_or_else(|| {
                 "No hay candidatos para el bono Progenitor automático.".to_owned()
             })?;
+            final_label = Some(format!("Mejor Progenitor: {el}"));
             let mut w = state.clone();
             w.elem_bonus = el;
             (w, r)
@@ -738,47 +817,113 @@ where
             let auto_state = model::auto_arc_condition_state(&state.arc_state);
             let mut best: Option<(BuildResult, String)> = None;
             let mut best_rate = f64::NEG_INFINITY;
-            for name in auto_arc_candidate_names(cat, &w) {
+            let candidates = auto_arc_candidate_names(cat, &w);
+            let total = candidates.len();
+            for (ci, name) in candidates.iter().enumerate() {
+                let label = if name.is_empty() {
+                    "Sin arcano".to_owned()
+                } else {
+                    name.clone()
+                };
+                let best_label = best.as_ref().map(|(_, n)| {
+                    format!(
+                        "Mejor arcano: {}",
+                        if n.is_empty() {
+                            "Sin arcano"
+                        } else {
+                            n.as_str()
+                        }
+                    )
+                });
+                on_live(BuildLive {
+                    phase: "Auto arcanos".to_owned(),
+                    mods: best
+                        .as_ref()
+                        .map(|(r, _)| names_of(&r.chosen))
+                        .unwrap_or_default(),
+                    score: best.as_ref().map(|(r, _)| r.built.score).unwrap_or(0.0),
+                    goal: goal_key.clone(),
+                    provisional: true,
+                    current: Some(format!("Probando arcano: {label} ({}/{total})", ci + 1)),
+                    best_label,
+                });
                 let mut trial = state.clone();
                 trial.arc = name.clone();
                 trial.arc_state = auto_state.clone();
                 let bctx = model::context(cat, &weapon, trial.idx, &trial);
                 let mut env = json!({});
+                // Outer Auto flow: do not surface the inner optimize's per-phase snapshots.
                 let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
                 let r = model::finish(cat, &bctx, &chosen, None);
                 let rate = r.built.score;
                 if best.is_none() || model::score_better(rate, best_rate) {
                     best_rate = rate;
-                    best = Some((r, name));
+                    best = Some((r, name.clone()));
                 }
             }
             let (r, name) =
                 best.ok_or_else(|| "No hay candidatos para los arcanos automáticos.".to_owned())?;
+            final_label = Some(format!(
+                "Mejor arcano: {}",
+                if name.is_empty() {
+                    "Sin arcano"
+                } else {
+                    name.as_str()
+                }
+            ));
             let mut w = state.clone();
             w.arc = name;
             w.arc_state = model::auto_arc_condition_state(&state.arc_state);
             (w, r)
         } else {
             let bctx = model::context(cat, &weapon, state.idx, &state);
+            let mut inner_live = |lb: model::LiveBuild| {
+                on_live(BuildLive {
+                    phase: lb.phase.to_owned(),
+                    mods: lb.mods,
+                    score: lb.score,
+                    goal: lb.goal,
+                    provisional: lb.provisional,
+                    current: None,
+                    best_label: None,
+                });
+            };
             let result = if exhaustive {
                 // Web `startExhaustive`: heuristic build first, then one-by-one combinations with
                 // progress; the exhaustive info is attached by `finish`.
-                let heur = model::optimize_default(&bctx, &bctx.lib);
-                let (mods, info) = model::run_exhaustive_with(
+                let mut env = json!({});
+                let heur =
+                    model::optimize_with_live(&bctx, &bctx.lib, &mut env, false, &mut inner_live);
+                let (mods, info) = model::run_exhaustive_live(
                     &bctx,
                     &heur,
                     state.budget,
                     &mut on_exhaustive_progress,
+                    &mut inner_live,
                     &|| false,
                 );
                 model::finish(cat, &bctx, &mods, Some(info))
             } else {
                 let mut env = json!({});
-                let chosen = model::optimize(&bctx, &bctx.lib, &mut env, false);
+                let chosen =
+                    model::optimize_with_live(&bctx, &bctx.lib, &mut env, false, &mut inner_live);
                 model::finish(cat, &bctx, &chosen, None)
             };
             (state.clone(), result)
         };
+    on_live(BuildLive {
+        phase: "Análisis y simulación".to_owned(),
+        mods: names_of(&result.chosen),
+        score: result.built.score,
+        goal: if result.goal.is_empty() {
+            goal_key
+        } else {
+            result.goal.clone()
+        },
+        provisional: false,
+        current: None,
+        best_label: final_label,
+    });
 
     // `fast` only trims the final Monte Carlo analysis runs (24); the fight simulation panel keeps
     // the web run counts (120 runs, or 60 when T >= 120 s).
@@ -888,7 +1033,11 @@ pub enum WorkerMsg {
     Build(Result<BuildOutcome, String>),
     Exhaustive(Result<BuildOutcome, String>),
     ExhaustiveProgress(ExhaustiveProgress),
+    /// Live best build/phase snapshot for Build (normal, exhaustive and Auto).
+    BuildLive(BuildLive),
     Riven(Result<CompareResult, String>),
+    /// Live A/B build snapshots for the Riven comparator.
+    RivenLive(CompareLive),
     /// Marginal study progress/final estimates for the result identified by `token`.
     Marginal {
         token: u64,
@@ -905,6 +1054,8 @@ pub enum WorkerMsg {
     },
     /// Progress of the weapon-specific Riven stat ranking.
     RankingProgress(RankingProgress),
+    /// Live base/top-5 snapshot of the Riven stat ranking.
+    RankingLive(RankingLive),
     /// Final Riven stat ranking result (`Ok(None)` when cancelled).
     Ranking(Result<Option<RivenRankingReport>, String>),
 }
@@ -921,6 +1072,10 @@ pub struct BuildPageState {
     pub exhaustive: bool,
     pub exhaustive_budget: usize,
     pub exhaustive_progress: Option<ExhaustiveProgress>,
+    /// Live best build/phase snapshot while loading (or kept as partial after error).
+    pub live: Option<BuildLive>,
+    /// True when `live` is the last snapshot kept after a cancellation/error.
+    pub partial: bool,
     /// True when the form changed after the last simulated result (web `pending`).
     pub pending: bool,
     /// Incremented for every new build; marginal/fight workers only apply to the same token.
@@ -953,6 +1108,8 @@ impl BuildPageState {
             exhaustive: false,
             exhaustive_budget: 30_000,
             exhaustive_progress: None,
+            live: None,
+            partial: false,
             pending: false,
             result_token: 0,
             marginal: BTreeMap::new(),
@@ -974,6 +1131,9 @@ pub struct RivenPageState {
     pub started: Option<Instant>,
     pub rx: Option<Receiver<WorkerMsg>>,
     pub error: Option<String>,
+    /// Live A/B optimization snapshots while comparing (or kept as partial after error).
+    pub live: Option<CompareLive>,
+    pub partial: bool,
 }
 
 impl RivenPageState {
@@ -989,6 +1149,8 @@ impl RivenPageState {
             started: None,
             rx: None,
             error: None,
+            live: None,
+            partial: false,
         }
     }
 }
@@ -1141,6 +1303,9 @@ pub struct RankingPageState {
     pub rx: Option<Receiver<WorkerMsg>>,
     pub error: Option<String>,
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Live base build / provisional top 5 (or kept as partial after cancel/error).
+    pub live: Option<RankingLive>,
+    pub partial: bool,
 }
 
 impl RankingPageState {
@@ -1158,6 +1323,8 @@ impl RankingPageState {
             rx: None,
             error: None,
             cancel: None,
+            live: None,
+            partial: false,
         }
     }
 }
@@ -1629,5 +1796,50 @@ mod tests {
         assert!(result.built.ev.rate > 0.0);
         assert!(analysis.analytic.dps > 0.0);
         assert_eq!(analysis.monte_carlo.runs, 4);
+    }
+
+    #[test]
+    fn build_job_streams_live_best_and_final_snapshot() {
+        let cat = catalog().expect("catalog");
+        let mut f = BuildForm::default();
+        f.ensure_weapon(cat);
+        let mut progress = 0usize;
+        let mut live: Vec<BuildLive> = Vec::new();
+        let outcome = run_build_job(
+            cat,
+            &f,
+            false,
+            30_000,
+            true,
+            |_p| progress += 1,
+            |l| live.push(l),
+        )
+        .expect("build job");
+        assert_eq!(progress, 0);
+        assert!(!live.is_empty(), "normal Build must stream live snapshots");
+        assert!(live.iter().any(|l| l.provisional));
+        let last = live.last().unwrap();
+        assert_eq!(last.phase, "Análisis y simulación");
+        assert!(!last.provisional);
+        let chosen: Vec<String> = outcome
+            .result
+            .chosen
+            .iter()
+            .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        assert_eq!(last.mods, chosen);
+        assert_eq!(last.score, outcome.result.built.score);
+        assert_eq!(
+            format_live_metric("dps", 0.5),
+            "TTK 2.00 s · 0.500 muertes/s"
+        );
+        assert_eq!(
+            format_live_metric("shot", 123.46),
+            "Daño por disparo: 123.5"
+        );
+        assert_eq!(
+            format_live_metric("pellet", 90.0),
+            "Daño por perdigón: 90.0"
+        );
     }
 }

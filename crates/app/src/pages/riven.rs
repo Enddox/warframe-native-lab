@@ -5,16 +5,18 @@ use warframe_core::riven::RivenStats;
 use warframe_core::riven_stats::{RIVEN_STATS, RivenClass, validate_riven_stats};
 use warframe_core::web_engine::WebCatalog;
 use warframe_core::web_engine::compare::{
-    CompareResult, ComparedBuild, WinnerKind, riven_has_stats,
+    CompareLive, CompareResult, CompareSideLive, ComparedBuild, WinnerKind, riven_has_stats,
 };
 use warframe_core::web_engine::model::{self, RivenState, fx_text};
 use warframe_core::web_engine::sim;
 
 use crate::app::WarframeApp;
-use crate::state::{RivenForm, faction_keys, faction_stat_note, riven_state_from_stats};
+use crate::state::{
+    RivenForm, faction_keys, faction_stat_note, format_live_metric, riven_state_from_stats,
+};
 use crate::theme::{ACCENT, BORDER, CARD, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    arcane_slot, badge, card, combo, combo_index, combo_search, fmt_num, primary_button,
+    arcane_slot, badge, card, combo, combo_index, combo_search, fmt_num, live_mods, primary_button,
     riven_form, stat_line, stat_tile, weak_selector,
 };
 
@@ -715,6 +717,90 @@ fn verdict_text(cr: &CompareResult) -> (String, String) {
     }
 }
 
+fn compare_live_side_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    color: eframe::egui::Color32,
+    pending: &str,
+    side: Option<&CompareSideLive>,
+    goal: &str,
+) {
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(title).size(15.0).strong().color(color));
+            if let Some(s) = side {
+                if s.provisional {
+                    badge(ui, "provisional", CYAN);
+                } else {
+                    badge(ui, "lista", GREEN);
+                }
+            }
+        });
+        match side {
+            Some(s) => {
+                ui.label(
+                    RichText::new(format!("Fase: {}", s.phase))
+                        .size(11.5)
+                        .color(MUTED),
+                );
+                ui.label(
+                    RichText::new(format_live_metric(goal, s.score))
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.add_space(2.0);
+                live_mods(ui, &s.mods);
+            }
+            None => {
+                ui.label(RichText::new(pending).size(12.0).color(MUTED));
+            }
+        }
+    });
+}
+
+fn compare_live_view(ui: &mut egui::Ui, live: &CompareLive, partial: bool) {
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(if partial {
+                    "Mejor build encontrada (parcial)"
+                } else {
+                    "Comparación en vivo"
+                })
+                .size(15.0)
+                .strong()
+                .color(GOLD),
+            );
+            if partial {
+                badge(ui, "parcial", GOLD);
+            }
+            ui.label(
+                RichText::new(format!("Fase: {}", live.phase))
+                    .size(12.0)
+                    .color(MUTED),
+            );
+        });
+    });
+    ui.add_space(6.0);
+    compare_live_side_card(
+        ui,
+        "Riven A",
+        GOLD,
+        "Pendiente de optimizar…",
+        live.a.as_ref(),
+        &live.goal,
+    );
+    ui.add_space(6.0);
+    compare_live_side_card(
+        ui,
+        "Riven B",
+        CYAN,
+        "Pendiente de optimizar…",
+        live.b.as_ref(),
+        &live.goal,
+    );
+}
+
 fn result_content(ui: &mut egui::Ui, app: &mut WarframeApp) {
     let loading = app.riven.loading;
     let elapsed = app.elapsed_secs(app.riven.started);
@@ -728,7 +814,15 @@ fn result_content(ui: &mut egui::Ui, app: &mut WarframeApp) {
             ui.add_space(4.0);
             ui.label(RichText::new("Primero se optimiza la mejor build de 8 mods alrededor de cada Riven (haz analítico, cribado determinista y carrera Monte Carlo). Después se comparan ambas builds y sus variantes sin Riven con estudios emparejados Monte Carlo de semillas comunes (48 runs iniciales + tandas de 24 hasta 192 por par, IC 95%) en hilos nativos.").size(12.0).color(MUTED));
         });
+        if let Some(live) = app.riven.live.clone() {
+            ui.add_space(6.0);
+            compare_live_view(ui, &live, false);
+        }
     } else if let Some(err) = &app.riven.error {
+        if let Some(live) = app.riven.live.clone() {
+            compare_live_view(ui, &live, true);
+            ui.add_space(6.0);
+        }
         card(ui, |ui| {
             ui.colored_label(ui.visuals().error_fg_color, err);
         });

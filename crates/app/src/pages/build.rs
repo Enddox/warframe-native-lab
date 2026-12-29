@@ -14,13 +14,13 @@ use warframe_core::web_engine::{WebCatalog, calc_entry, dynamic_buff_report};
 
 use crate::app::WarframeApp;
 use crate::state::{
-    BuildForm, BuildOutcome, budget_from_number, exilus_names, faction_stat_note,
-    forced_mod_options_for, goal_label, mod_note, riven_state_from_stats,
+    BuildForm, BuildLive, BuildOutcome, budget_from_number, exilus_names, faction_stat_note,
+    forced_mod_options_for, format_live_metric, goal_label, mod_note, riven_state_from_stats,
 };
 use crate::theme::{ACCENT, BORDER, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
     arcane_slot, badge, bar_row, card, combo, combo_index, combo_search, enemy_picker, fmt_num,
-    fmt_pct, primary_button, riven_form, stat_line, stat_tile, weak_selector,
+    fmt_pct, live_mods, primary_button, riven_form, stat_line, stat_tile, weak_selector,
 };
 
 fn num(v: &Value, k: &str) -> f64 {
@@ -2263,12 +2263,65 @@ fn result_view(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp, outco
     fight_panel(ui, app, res, outcome, fight_running);
 }
 
+fn live_build_card(ui: &mut egui::Ui, live: &BuildLive, partial: bool) {
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(if partial {
+                    "Mejor build encontrada (parcial)"
+                } else {
+                    "Mejor build en vivo"
+                })
+                .size(15.0)
+                .strong()
+                .color(GOLD),
+            );
+            if partial {
+                badge(ui, "parcial", GOLD);
+            } else if live.provisional {
+                badge(ui, "provisional", CYAN);
+            }
+            if !live.phase.is_empty() {
+                ui.label(
+                    RichText::new(format!("Fase: {}", live.phase))
+                        .size(12.0)
+                        .color(MUTED),
+                );
+            }
+        });
+        if let Some(best) = &live.best_label {
+            ui.label(RichText::new(best).size(12.5).color(GREEN));
+        }
+        if let Some(cur) = &live.current {
+            ui.label(RichText::new(cur).size(12.0).color(CYAN));
+        }
+        ui.add_space(2.0);
+        if live.mods.is_empty() {
+            ui.label(
+                RichText::new("Buscando la primera build…")
+                    .size(12.5)
+                    .color(MUTED),
+            );
+        } else {
+            ui.label(
+                RichText::new(format_live_metric(&live.goal, live.score))
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.add_space(2.0);
+            live_mods(ui, &live.mods);
+        }
+    });
+}
+
 fn result_content(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
     let loading = app.build.loading;
     let elapsed = app.elapsed_secs(app.build.started);
     if let Some(outcome) = app.build.result.clone() {
         result_view(ui, cat, app, &outcome);
-    } else if loading {
+        return;
+    }
+    if loading {
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -2304,11 +2357,19 @@ fn result_content(ui: &mut egui::Ui, cat: &WebCatalog, app: &mut WarframeApp) {
             ui.add_space(4.0);
             ui.label(RichText::new("El motor exacto busca los mejores mods con haz analítico, el simulador determinista criba las finalistas y la carrera Monte Carlo decide la ganadora con tiradas reales. Después se ejecuta el análisis determinista y Monte Carlo de la build elegida.").size(12.0).color(MUTED));
         });
-    } else if let Some(err) = &app.build.error {
+        ui.add_space(6.0);
+    }
+    if let Some(live) = app.build.live.clone() {
+        if loading || app.build.partial {
+            live_build_card(ui, &live, !loading);
+            ui.add_space(6.0);
+        }
+    }
+    if let Some(err) = &app.build.error {
         card(ui, |ui| {
             ui.colored_label(ui.visuals().error_fg_color, err);
         });
-    } else {
+    } else if !loading && app.build.live.is_none() {
         card(ui, |ui| {
             ui.label(
                 RichText::new("Aún no hay resultados")

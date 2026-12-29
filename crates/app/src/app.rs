@@ -10,9 +10,9 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use warframe_core::DataStore;
-use warframe_core::riven_ranking::{RankingProgress, rank_riven_stats};
+use warframe_core::riven_ranking::{RankingProgress, rank_riven_stats_live};
 use warframe_core::web_engine::combat::fight_sim;
-use warframe_core::web_engine::compare::{compare_rivens, riven_has_stats};
+use warframe_core::web_engine::compare::{compare_rivens_with_live, riven_has_stats};
 use warframe_core::web_engine::marginal::{
     MarginalEstimate, MarginalProgress, MarginalStudyOptions, run_marginal_study_exact,
 };
@@ -131,6 +131,8 @@ impl WarframeApp {
         self.build.exhaustive_progress = None;
         match res {
             Ok(r) => {
+                self.build.live = None;
+                self.build.partial = false;
                 // Auto modes persist the chosen arcane / progenitor in the form so the selectors
                 // show the effective choice (web calls `setState(working)`). Manual arcane
                 // conditions are only overwritten by the auto-mode condition state when Auto
@@ -149,6 +151,7 @@ impl WarframeApp {
             }
             Err(e) => {
                 self.build.error = Some(e);
+                self.build.partial = self.build.live.is_some();
                 self.build.marginal.clear();
                 self.build.marginal_running = false;
                 self.build.marginal_progress = None;
@@ -289,6 +292,11 @@ impl WarframeApp {
                             self.build.exhaustive_progress = Some(p);
                         }
                     }
+                    Ok(WorkerMsg::BuildLive(l)) => {
+                        if self.build.loading {
+                            self.build.live = Some(l);
+                        }
+                    }
                     Ok(WorkerMsg::Build(res)) | Ok(WorkerMsg::Exhaustive(res)) => {
                         self.handle_build_result(ctx, res);
                         break;
@@ -301,6 +309,7 @@ impl WarframeApp {
                     Err(TryRecvError::Disconnected) => {
                         self.build.loading = false;
                         self.build.exhaustive_progress = None;
+                        self.build.partial = self.build.live.is_some();
                         self.build.error = Some(
                             "El hilo de cálculo terminó sin devolver resultado. Prueba otra vez."
                                 .to_owned(),
@@ -378,6 +387,11 @@ impl WarframeApp {
         if let Some(rx) = self.riven.rx.take() {
             loop {
                 match rx.try_recv() {
+                    Ok(WorkerMsg::RivenLive(l)) => {
+                        if self.riven.loading {
+                            self.riven.live = Some(l);
+                        }
+                    }
                     Ok(WorkerMsg::Riven(res)) => {
                         self.riven.rx = None;
                         self.riven.loading = false;
@@ -385,8 +399,13 @@ impl WarframeApp {
                             Ok(r) => {
                                 self.riven.result = Some(r);
                                 self.riven.error = None;
+                                self.riven.live = None;
+                                self.riven.partial = false;
                             }
-                            Err(e) => self.riven.error = Some(e),
+                            Err(e) => {
+                                self.riven.error = Some(e);
+                                self.riven.partial = self.riven.live.is_some();
+                            }
                         }
                         break;
                     }
@@ -398,6 +417,7 @@ impl WarframeApp {
                     Err(TryRecvError::Disconnected) => {
                         self.riven.rx = None;
                         self.riven.loading = false;
+                        self.riven.partial = self.riven.live.is_some();
                         self.riven.error = Some(
                             "El hilo de comparación terminó sin devolver resultado. Prueba otra vez."
                                 .to_owned(),
@@ -415,6 +435,11 @@ impl WarframeApp {
                             self.ranking.progress = Some(p);
                         }
                     }
+                    Ok(WorkerMsg::RankingLive(l)) => {
+                        if self.ranking.loading {
+                            self.ranking.live = Some(l);
+                        }
+                    }
                     Ok(WorkerMsg::Ranking(res)) => {
                         self.ranking.rx = None;
                         self.ranking.loading = false;
@@ -424,9 +449,17 @@ impl WarframeApp {
                             Ok(Some(r)) => {
                                 self.ranking.report = Some(r);
                                 self.ranking.error = None;
+                                self.ranking.live = None;
+                                self.ranking.partial = false;
                             }
-                            Ok(None) => {}
-                            Err(e) => self.ranking.error = Some(e),
+                            Ok(None) => {
+                                // Cancelled: keep the last live snapshot labeled as partial.
+                                self.ranking.partial = self.ranking.live.is_some();
+                            }
+                            Err(e) => {
+                                self.ranking.error = Some(e);
+                                self.ranking.partial = self.ranking.live.is_some();
+                            }
                         }
                         break;
                     }
@@ -440,6 +473,7 @@ impl WarframeApp {
                         self.ranking.loading = false;
                         self.ranking.progress = None;
                         self.ranking.cancel = None;
+                        self.ranking.partial = self.ranking.live.is_some();
                         self.ranking.error = Some(
                             "El hilo del ranking terminó sin devolver resultado. Prueba otra vez."
                                 .to_owned(),
@@ -463,6 +497,8 @@ impl WarframeApp {
         self.build.error = None;
         self.build.result = None;
         self.build.exhaustive_progress = None;
+        self.build.live = None;
+        self.build.partial = false;
         let Some(cat) = self.web else {
             self.build.error = Some("El catálogo del motor exacto no está disponible.".to_owned());
             return;
@@ -479,6 +515,8 @@ impl WarframeApp {
         let ctx_worker = ctx.clone();
         let tx_progress = tx.clone();
         let ctx_progress = ctx.clone();
+        let tx_live = tx.clone();
+        let ctx_live = ctx.clone();
         let started = std::time::Instant::now();
         self.build.started = Some(started);
         self.build.loading = true;
@@ -489,7 +527,31 @@ impl WarframeApp {
                 let _ = tx_progress.send(WorkerMsg::ExhaustiveProgress(p));
                 ctx_progress.request_repaint();
             };
-            run_build_job(cat, &form, exhaustive, budget, fast, &mut on_progress)
+            // Max ~5 live updates/s (phase/current-candidate text included); non-provisional
+            // final phase snapshots always pass.
+            let mut last_live: Option<std::time::Instant> = None;
+            let mut on_live = move |snapshot: crate::state::BuildLive| {
+                let force = !snapshot.provisional;
+                let now = std::time::Instant::now();
+                let due = last_live
+                    .map(|t| now.duration_since(t).as_millis() >= 200)
+                    .unwrap_or(true);
+                if !force && !due {
+                    return;
+                }
+                last_live = Some(now);
+                let _ = tx_live.send(WorkerMsg::BuildLive(snapshot));
+                ctx_live.request_repaint();
+            };
+            run_build_job(
+                cat,
+                &form,
+                exhaustive,
+                budget,
+                fast,
+                &mut on_progress,
+                &mut on_live,
+            )
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
@@ -514,6 +576,8 @@ impl WarframeApp {
         }
         self.riven.error = None;
         self.riven.result = None;
+        self.riven.live = None;
+        self.riven.partial = false;
         let Some(cat) = self.web else {
             self.riven.error = Some("El catálogo del motor exacto no está disponible.".to_owned());
             ctx.request_repaint();
@@ -537,11 +601,45 @@ impl WarframeApp {
         }
         let (tx, rx) = channel();
         let ctx_worker = ctx.clone();
+        let tx_live = tx.clone();
+        let ctx_live = ctx.clone();
         self.riven.started = Some(std::time::Instant::now());
         self.riven.loading = true;
         self.riven.rx = Some(rx);
         let job = move || -> Result<warframe_core::web_engine::compare::CompareResult, String> {
-            compare_rivens(cat, &weapon, &base, &a, &b)
+            let tx_live = Mutex::new(tx_live);
+            let last_live = Mutex::new(None::<std::time::Instant>);
+            let last_phase = Mutex::new(None::<&'static str>);
+            let on_live = move |snap: warframe_core::web_engine::compare::CompareLive| {
+                let now = std::time::Instant::now();
+                let phase_changed = match last_phase.lock() {
+                    Ok(mut p) => {
+                        let changed = *p != Some(snap.phase);
+                        *p = Some(snap.phase);
+                        changed
+                    }
+                    Err(_) => false,
+                };
+                if !phase_changed {
+                    let mut last = match last_live.lock() {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
+                    if let Some(t) = *last {
+                        if now.duration_since(t).as_millis() < 200 {
+                            return;
+                        }
+                    }
+                    *last = Some(now);
+                } else if let Ok(mut last) = last_live.lock() {
+                    *last = Some(now);
+                }
+                if let Ok(tx) = tx_live.lock() {
+                    let _ = tx.send(WorkerMsg::RivenLive(snap));
+                }
+                ctx_live.request_repaint();
+            };
+            compare_rivens_with_live(cat, &weapon, &base, &a, &b, &on_live)
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {
@@ -562,6 +660,8 @@ impl WarframeApp {
         self.ranking.error = None;
         self.ranking.report = None;
         self.ranking.progress = None;
+        self.ranking.live = None;
+        self.ranking.partial = false;
         let Some(cat) = self.web else {
             self.ranking.error =
                 Some("El catálogo del motor exacto no está disponible.".to_owned());
@@ -588,6 +688,14 @@ impl WarframeApp {
             }
             progress_ctx.request_repaint();
         };
+        let tx_live = Mutex::new(tx.clone());
+        let live_ctx = ctx.clone();
+        let on_live = move |l: warframe_core::riven_ranking::RankingLive| {
+            if let Ok(tx) = tx_live.lock() {
+                let _ = tx.send(WorkerMsg::RankingLive(l));
+            }
+            live_ctx.request_repaint();
+        };
         self.ranking.started = Some(std::time::Instant::now());
         self.ranking.loading = true;
         self.ranking.rx = Some(rx);
@@ -595,7 +703,7 @@ impl WarframeApp {
         let ctx_worker = ctx.clone();
         let job = move || {
             let cancelled = move || cancel_worker.load(Ordering::Relaxed);
-            rank_riven_stats(cat, &state, mode, &on_progress, &cancelled)
+            rank_riven_stats_live(cat, &state, mode, &on_progress, &on_live, &cancelled)
         };
         thread::spawn(move || {
             let res = catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|_| {

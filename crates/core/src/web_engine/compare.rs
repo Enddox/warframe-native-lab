@@ -13,8 +13,8 @@ use crate::web_engine::marginal::{
     SteadySummary, run_marginal_study_with, steady_summary,
 };
 use crate::web_engine::model::{
-    BuildResult, BuildState, RivenState, WebWeapon, context, evaluate_build, finish, optimize,
-    rv_num,
+    BuildResult, BuildState, LiveBuild, RivenState, WebWeapon, context, evaluate_build, finish,
+    optimize_with_live, rv_num,
 };
 use crate::web_engine::precision::horizon_for_rate;
 use serde_json::{Value, json};
@@ -220,6 +220,30 @@ fn study_full(
     )
 }
 
+/// Live state of one side (Riven A or B) while the comparison runs.
+#[derive(Debug, Clone, Default)]
+pub struct CompareSideLive {
+    pub phase: &'static str,
+    pub mods: Vec<String>,
+    pub score: f64,
+    pub provisional: bool,
+}
+
+/// Live snapshot of the two-Riven comparison (no winner/advantage until the final result).
+#[derive(Debug, Clone, Default)]
+pub struct CompareLive {
+    pub phase: &'static str,
+    pub goal: String,
+    pub a: Option<CompareSideLive>,
+    pub b: Option<CompareSideLive>,
+}
+
+fn mod_names_of(mods: &[Value]) -> Vec<String> {
+    mods.iter()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
 /// Full port of the Riven Compare page flow (`runCompare` in `RivenComparePage.tsx`).
 ///
 /// `base` follows `parseCompareState` conventions: shared weapon/scenario options are kept, while
@@ -232,6 +256,19 @@ pub fn compare_rivens(
     a: &RivenState,
     b: &RivenState,
 ) -> Result<CompareResult, String> {
+    compare_rivens_with_live(cat, w, base, a, b, &|_| {})
+}
+
+/// Like [`compare_rivens`], emitting [`CompareLive`] snapshots while each Riven is optimized and
+/// while the paired studies run. Never declares a winner before the final verdict.
+pub fn compare_rivens_with_live(
+    cat: &WebCatalog,
+    w: &WebWeapon,
+    base: &BuildState,
+    a: &RivenState,
+    b: &RivenState,
+    on_live: &(dyn Fn(CompareLive) + Sync),
+) -> Result<CompareResult, String> {
     let mut base = base.clone();
     base.rv = RivenState::default();
     base.forced_mods.clear();
@@ -240,6 +277,19 @@ pub fn compare_rivens(
     base.elem_bonus.clear();
     base.exh = false;
 
+    let goal_key = if base.goal.is_empty() {
+        "dps".to_string()
+    } else {
+        base.goal.clone()
+    };
+    let mut live = CompareLive {
+        phase: "Optimizando Riven A",
+        goal: goal_key.clone(),
+        a: None,
+        b: None,
+    };
+    on_live(live.clone());
+
     let mut state_a = base.clone();
     let mut rv_a = a.clone();
     rv_a.on = true;
@@ -247,8 +297,27 @@ pub fn compare_rivens(
     state_a.forced_mods.clear();
     let ctx_a = context(cat, w, base.idx, &state_a);
     let mut env_a = json!({});
-    let chosen_a = optimize(&ctx_a, &ctx_a.lib, &mut env_a, false);
+    let chosen_a = {
+        let mut cb = |lb: LiveBuild| {
+            live.a = Some(CompareSideLive {
+                phase: lb.phase,
+                mods: lb.mods,
+                score: lb.score,
+                provisional: lb.provisional,
+            });
+            on_live(live.clone());
+        };
+        optimize_with_live(&ctx_a, &ctx_a.lib, &mut env_a, false, &mut cb)
+    };
     let res_a = finish(cat, &ctx_a, &chosen_a, None);
+    live.a = Some(CompareSideLive {
+        phase: "Build A lista",
+        mods: mod_names_of(&res_a.chosen),
+        score: res_a.built.score,
+        provisional: false,
+    });
+    live.phase = "Optimizando Riven B";
+    on_live(live.clone());
 
     let mut state_b = base.clone();
     let mut rv_b = b.clone();
@@ -257,16 +326,31 @@ pub fn compare_rivens(
     state_b.forced_mods.clear();
     let ctx_b = context(cat, w, base.idx, &state_b);
     let mut env_b = json!({});
-    let chosen_b = optimize(&ctx_b, &ctx_b.lib, &mut env_b, false);
+    let chosen_b = {
+        let mut cb = |lb: LiveBuild| {
+            live.b = Some(CompareSideLive {
+                phase: lb.phase,
+                mods: lb.mods,
+                score: lb.score,
+                provisional: lb.provisional,
+            });
+            on_live(live.clone());
+        };
+        optimize_with_live(&ctx_b, &ctx_b.lib, &mut env_b, false, &mut cb)
+    };
     let res_b = finish(cat, &ctx_b, &chosen_b, None);
+    live.b = Some(CompareSideLive {
+        phase: "Build B lista",
+        mods: mod_names_of(&res_b.chosen),
+        score: res_b.built.score,
+        provisional: false,
+    });
+    live.phase = "Comparando rendimiento";
+    on_live(live.clone());
 
     let horizon = horizon_for_rate(res_a.built.ev.rate.min(res_b.built.ev.rate));
     let eval_env = json!({"T": horizon, "shieldMech": base.shield_mech});
-    let goal = if base.goal.is_empty() {
-        "dps"
-    } else {
-        base.goal.as_str()
-    };
+    let goal = goal_key.as_str();
 
     let chosen_a_no_riven: Vec<Value> = chosen_a
         .iter()

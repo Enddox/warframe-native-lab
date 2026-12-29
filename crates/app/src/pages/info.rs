@@ -32,6 +32,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
                     "Selector de enemigo, facción, nivel, Eximus, Steel Path, weak point hits, shield gate/recarga opcional y tope de armadura; stats restringidas por facción como en la web.",
                     "Incarnon Genesis para Strun, Mk1-Strun, Strun Wraith y Strun Prime (EVO2–EVO4), incluida Galvanic Reload (EVO3) en la forma normal: 40 % de restaurar 1 bala al golpear a un objetivo con Electricity activo (una vez por disparo; sin efecto en Incarnon Form).",
                     "Cálculo en hilos nativos: la interfaz nunca se bloquea durante optimizaciones o comparaciones; la búsqueda exhaustiva y la comparación de Rivens informan del progreso o del tiempo transcurrido.",
+                    "Vista en vivo: mientras trabajan Optimizar, Búsqueda exhaustiva, Auto arcanes/Progenitor, Ranking Riven o Comparador de Rivens se muestra la mejor build/candidato encontrado hasta el momento (mods, métrica principal del objetivo, fase, candidato actual y progreso/tiempo, máx. ~5 actualizaciones/s). En exhaustivo el líder es provisional (scoring coarse); en Ranking se muestra la build base y un Top 5 provisional con % vs base y luego el mejor negativo; en Comparador, tarjetas A y B sin veredicto hasta el final. Al cancelar o fallar se conserva el último snapshot como «parcial» (sin veredicto final) y se limpia al lanzar una nueva ejecución.",
                 ] {
                     ui.label(RichText::new(format!("• {line}")).color(TEXT));
                 }

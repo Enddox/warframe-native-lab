@@ -22,8 +22,8 @@ pub use combat::{
     run_fight_sim,
 };
 pub use compare::{
-    CompareResult, CompareVerdict, WinnerKind, compare_rivens, empty_compare_riven,
-    riven_has_stats, verdict_of,
+    CompareLive, CompareResult, CompareSideLive, CompareVerdict, WinnerKind, compare_rivens,
+    compare_rivens_with_live, empty_compare_riven, riven_has_stats, verdict_of,
 };
 pub use fight::{
     EngageResult, LayerParts, Layers, engage, engage_once, layer_rate_parts, layer_rates,
@@ -36,10 +36,11 @@ pub use marginal::{
 };
 pub use model::{
     BuildAnalysis, BuildContext, BuildOpts, BuildResult, BuildState, EnemyConfig, ExhaustiveInfo,
-    ExhaustiveProgress, RivenState, WebWeapon, analyze, apply_incarnon, arcane_info, cache_key,
-    conflicts, context, current_arcane, current_enemy, elem_count, exilus_info, exilus_options,
-    finish, forced_mod_choices, forced_mod_options, fx_text, optimize, optimize_default, riven_mod,
-    run_exhaustive, run_exhaustive_with, set_summary, without,
+    ExhaustiveProgress, LiveBuild, RivenState, WebWeapon, analyze, apply_incarnon, arcane_info,
+    cache_key, conflicts, context, current_arcane, current_enemy, elem_count, exilus_info,
+    exilus_options, finish, forced_mod_choices, forced_mod_options, fx_text, optimize,
+    optimize_default, optimize_with_live, riven_mod, run_exhaustive, run_exhaustive_live,
+    run_exhaustive_with, set_summary, without,
 };
 pub use precision::{
     McCandidate, McRaceOptions, McResult, McStats, horizon_for_rate, horizon_for_rate_with,

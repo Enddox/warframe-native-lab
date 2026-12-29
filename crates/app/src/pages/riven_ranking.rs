@@ -2,19 +2,19 @@ use eframe::egui::{self, RichText};
 use serde_json::Value;
 use warframe_core::Slot;
 use warframe_core::riven_ranking::{
-    NegativeStatRank, PositiveComboRank, PositiveStatRank, RankingMode, RivenRankingReport,
-    RivenRecommendation,
+    NegativeStatRank, PositiveComboRank, PositiveStatRank, RankingLive, RankingMode,
+    RivenRankingReport, RivenRecommendation,
 };
 use warframe_core::web_engine::WebCatalog;
 use warframe_core::web_engine::model as engine_model;
 use warframe_core::web_engine::model::GoalKind;
 
 use crate::app::WarframeApp;
-use crate::state::{RankingForm, faction_stat_note, goal_label};
+use crate::state::{RankingForm, faction_stat_note, format_live_metric, goal_label};
 use crate::theme::{ACCENT, CYAN, GOLD, GREEN, MUTED, TEXT};
 use crate::widgets::{
-    badge, card, combo, combo_index, enemy_picker, fmt_num, primary_button, secondary_button,
-    stat_line, stat_tile, weak_selector,
+    badge, card, combo, combo_index, enemy_picker, fmt_num, live_mods, primary_button,
+    secondary_button, stat_line, stat_tile, weak_selector,
 };
 
 fn numv(v: &Value, key: &str) -> f64 {
@@ -787,6 +787,88 @@ fn report_view(ui: &mut egui::Ui, report: &RivenRankingReport, preset_name: &str
     }
 }
 
+fn ranking_live_view(ui: &mut egui::Ui, live: &RankingLive, partial: bool, elapsed: f64) {
+    card(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(if partial {
+                    "Ranking parcial (mejor encontrado)"
+                } else {
+                    "Ranking en vivo"
+                })
+                .size(15.0)
+                .strong()
+                .color(GOLD),
+            );
+            if partial {
+                badge(ui, "parcial", GOLD);
+            }
+            ui.label(
+                RichText::new(format!("Fase: {}", live.phase))
+                    .size(12.0)
+                    .color(MUTED),
+            );
+            ui.label(
+                RichText::new(format!("{elapsed:.1} s"))
+                    .size(11.5)
+                    .color(MUTED),
+            );
+        });
+        if live.entries.is_empty() {
+            ui.add_space(4.0);
+            if let Some(base) = &live.base {
+                ui.label(RichText::new("Build base sin Riven").strong().color(CYAN));
+                if base.mods.is_empty() {
+                    ui.label(
+                        RichText::new("Calculando la primera build base…")
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(format_live_metric(&live.goal, base.score))
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.add_space(2.0);
+                    live_mods(ui, &base.mods);
+                }
+            } else {
+                ui.label(
+                    RichText::new("Evaluando los primeros candidatos…")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+            }
+        } else {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Top 5 provisional").strong().color(CYAN));
+            for (i, e) in live.entries.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}. {}", i + 1, e.title))
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.label(RichText::new(format_live_metric(&live.goal, e.score)).color(TEXT));
+                    ui.label(
+                        RichText::new(format!("{:+.2} % vs base", e.gain_pct))
+                            .color(if e.gain_pct >= 0.0 { GREEN } else { ACCENT }),
+                    );
+                });
+                if !e.detail.is_empty() {
+                    ui.label(RichText::new(&e.detail).size(10.5).color(MUTED));
+                }
+                ui.add_space(2.0);
+            }
+            if let Some(leader) = live.entries.first() {
+                ui.label(RichText::new("Mods del líder").size(11.5).color(MUTED));
+                live_mods(ui, &leader.mods);
+            }
+        }
+    });
+}
+
 pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     let Some(cat) = app.web else {
         ui.colored_label(
@@ -797,6 +879,7 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     };
     let loading = app.ranking.loading;
     let progress = app.ranking.progress.clone();
+    let live = app.ranking.live.clone();
     let error = app.ranking.error.clone();
     let report = app.ranking.report.clone();
     let started = app.ranking.started;
@@ -889,34 +972,43 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
 
             if let Some(report) = &report {
                 report_view(ui, report, &enemy_display_name(&form));
-            } else if !loading && error.is_none() {
-                card(ui, |ui| {
-                    ui.label(
-                        RichText::new("Aún no hay ranking")
-                            .size(15.0)
-                            .strong()
-                            .color(GOLD),
-                    );
-                    ui.label(
-                        RichText::new(
-                            "Elige el modo, arma, modo de ataque, enemigo y escenario y pulsa \
-                             «Rankear stats Riven». Se probarán todas las estadísticas positivas \
-                             modeladas, todas las combinaciones legales del pool de mejores stats \
-                             y los negativos modelados; los atributos de utilidad no modelados se \
-                             listan aparte.",
-                        )
-                        .color(TEXT),
-                    );
-                    ui.label(
-                        RichText::new(
-                            "El resultado es una estimación con el motor exacto de la webapp para \
-                             el objetivo elegido; no es una tasación de mercado ni una garantía de \
-                             roll legal en todos los detalles de tirada.",
-                        )
-                        .size(11.0)
-                        .color(MUTED),
-                    );
-                });
+            } else {
+                if let Some(live) = &live {
+                    if loading || app.ranking.partial {
+                        let elapsed = started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+                        ranking_live_view(ui, live, !loading, elapsed);
+                        ui.add_space(8.0);
+                    }
+                }
+                if !loading && error.is_none() && live.is_none() {
+                    card(ui, |ui| {
+                        ui.label(
+                            RichText::new("Aún no hay ranking")
+                                .size(15.0)
+                                .strong()
+                                .color(GOLD),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Elige el modo, arma, modo de ataque, enemigo y escenario y pulsa \
+                                 «Rankear stats Riven». Se probarán todas las estadísticas positivas \
+                                 modeladas, todas las combinaciones legales del pool de mejores stats \
+                                 y los negativos modelados; los atributos de utilidad no modelados se \
+                                 listan aparte.",
+                            )
+                            .color(TEXT),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "El resultado es una estimación con el motor exacto de la webapp para \
+                                 el objetivo elegido; no es una tasación de mercado ni una garantía de \
+                                 roll legal en todos los detalles de tirada.",
+                            )
+                            .size(11.0)
+                            .color(MUTED),
+                        );
+                    });
+                }
             }
         });
 
@@ -925,6 +1017,8 @@ pub fn show(app: &mut WarframeApp, ui: &mut egui::Ui) {
     if form_changed && !loading {
         app.ranking.report = None;
         app.ranking.error = None;
+        app.ranking.live = None;
+        app.ranking.partial = false;
     }
     if do_start {
         app.start_riven_ranking(ui.ctx());

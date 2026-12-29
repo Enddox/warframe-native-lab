@@ -13,14 +13,15 @@ use egui_kittest::kittest::Queryable;
 use warframe_core::Slot;
 use warframe_core::riven::RivenStats;
 use warframe_core::riven_ranking::{
-    NegativeStatRank, PositiveComboEntry, PositiveComboRank, PositiveStatRank, RivenRankingReport,
-    RivenRecommendation, UnmodeledNegative,
+    NegativeStatRank, PositiveComboEntry, PositiveComboRank, PositiveStatRank, RankingLive,
+    RankingLiveEntry, RivenRankingReport, RivenRecommendation, UnmodeledNegative,
 };
 use warframe_core::riven_shapes::RivenShape;
 use warframe_core::riven_stats::RivenClass;
 use warframe_core::web_engine::catalog;
+use warframe_core::web_engine::compare::{CompareLive, CompareSideLive};
 use warframe_native::app::WarframeApp;
-use warframe_native::state::Page;
+use warframe_native::state::{BuildLive, Page};
 use warframe_native::theme;
 
 fn harness(w: f32, h: f32, ppp: f32) -> Harness<'static, WarframeApp> {
@@ -1001,4 +1002,112 @@ fn layout_pages_across_sizes_and_zoom() {
             "header grew too tall in {context}: {header_h}"
         );
     }
+}
+
+#[test]
+fn live_views_render_for_build_ranking_and_compare() {
+    // Build: live provisional best build, then a partial build kept after an error.
+    let mut h = page_harness(Page::Build);
+    h.state_mut().build.result = None;
+    h.state_mut().build.error = None;
+    h.state_mut().build.loading = true;
+    h.state_mut().build.live = Some(BuildLive {
+        phase: "Exhaustiva".into(),
+        mods: vec!["Galvanized Hell".into(), "Primed Point Blank".into()],
+        score: 0.1088,
+        goal: "dps".into(),
+        provisional: true,
+        current: Some("Probando arcanos…".into()),
+        best_label: Some("Mejor arcano: Primary Frostbite".into()),
+    });
+    h.run_steps(2);
+    assert_label(&h, "Mejor build en vivo");
+    assert_label(&h, "Fase: Exhaustiva");
+    assert_label(&h, "provisional");
+    assert_label(&h, "TTK 9.19 s · 0.109 muertes/s");
+    assert_label(&h, "Galvanized Hell");
+    assert_label(&h, "Mejor arcano: Primary Frostbite");
+    assert_label(&h, "Probando arcanos…");
+
+    h.state_mut().build.loading = false;
+    h.state_mut().build.partial = true;
+    h.state_mut().build.error = Some("Fallo de prueba".into());
+    h.run();
+    assert_label(&h, "Mejor build encontrada (parcial)");
+    assert_label(&h, "parcial");
+    assert_label(&h, "Fallo de prueba");
+
+    // Ranking: provisional top 5 with leader mods, then partial after cancel/error.
+    let mut h = page_harness(Page::RivenRanking);
+    h.state_mut().ranking.report = None;
+    h.state_mut().ranking.error = None;
+    h.state_mut().ranking.loading = true;
+    h.state_mut().ranking.live = Some(RankingLive {
+        phase: "Stats positivas y combinaciones",
+        goal: "dps".into(),
+        base: None,
+        entries: vec![
+            RankingLiveEntry {
+                title: "Daño +150 % · Multishot +120 %".into(),
+                detail: "Combinación +2 -1".into(),
+                score: 0.2,
+                gain_pct: 12.5,
+                mods: vec!["Galvanized Hell".into()],
+            },
+            RankingLiveEntry {
+                title: "Daño +150 %".into(),
+                detail: "Stat positiva".into(),
+                score: 0.18,
+                gain_pct: 1.25,
+                mods: vec!["Serration".into()],
+            },
+        ],
+    });
+    h.run_steps(2);
+    assert_label(&h, "Ranking en vivo");
+    assert_label(&h, "Fase: Stats positivas y combinaciones");
+    assert_label(&h, "Top 5 provisional");
+    assert_label(&h, "1. Daño +150 % · Multishot +120 %");
+    assert_label(&h, "+12.50 % vs base");
+    assert_label(&h, "Combinación +2 -1");
+    assert_label(&h, "Mods del líder");
+    assert_label(&h, "Galvanized Hell");
+
+    h.state_mut().ranking.loading = false;
+    h.state_mut().ranking.partial = true;
+    h.run();
+    assert_label(&h, "Ranking parcial (mejor encontrado)");
+
+    // Compare: two side cards in live view; no verdict until the final result.
+    let mut h = page_harness(Page::Riven);
+    h.state_mut().riven.result = None;
+    h.state_mut().riven.error = None;
+    h.state_mut().riven.loading = true;
+    h.state_mut().riven.live = Some(CompareLive {
+        phase: "Optimizando Riven B",
+        goal: "dps".into(),
+        a: Some(CompareSideLive {
+            phase: "Build A lista",
+            mods: vec!["Serration".into()],
+            score: 0.5,
+            provisional: false,
+        }),
+        b: None,
+    });
+    h.run_steps(2);
+    assert_label(&h, "Comparación en vivo");
+    assert_label(&h, "Fase: Optimizando Riven B");
+    assert_label(&h, "Riven A");
+    assert_label(&h, "Riven B");
+    assert_label(&h, "Fase: Build A lista");
+    assert_label(&h, "TTK 2.00 s · 0.500 muertes/s");
+    assert_label(&h, "Serration");
+    assert_label(&h, "Pendiente de optimizar…");
+
+    h.state_mut().riven.loading = false;
+    h.state_mut().riven.partial = true;
+    h.state_mut().riven.error = Some("Error de comparación".into());
+    h.run();
+    assert_label(&h, "Mejor build encontrada (parcial)");
+    assert_label(&h, "Error de comparación");
 }
