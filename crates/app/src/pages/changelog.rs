@@ -13,6 +13,16 @@ struct Entry {
 
 const ENTRIES: &[Entry] = &[
     Entry {
+        version: "1.3.4",
+        date: "28 dic 2026",
+        title: "Versión 1.3.4 — Vista en vivo de la mejor build y fix de ordenación con casi empates",
+        body: &[
+            "Vista en vivo en Build (Optimizar y Búsqueda exhaustiva), Auto arcanes, Auto Progenitor, Ranking Riven y Comparador de Rivens: mientras se calcula se muestra la mejor build/candidato encontrado hasta el momento con su métrica principal (TTK y muertes/s, o daño por disparo/perdigón), mods, fase, candidato actual y progreso/tiempo, con un máximo de ~5 actualizaciones/s. En exhaustivo el líder es provisional (scoring coarse; el resultado final sigue siendo el re-puntuado fino); en Ranking se muestra la build base y un Top 5 provisional con % vs base (mods del líder) y después el mejor negativo; en Comparador, tarjetas A y B sin ganador hasta el final; en Auto, el mejor candidato externo y el que se está probando. Al cancelar o fallar se conserva el último snapshot como «parcial» (sin veredicto final) y se limpia al lanzar una nueva ejecución.",
+            "Fix del error «El cálculo falló inesperadamente» en Daño por disparo con Auto arcanos + Primary Crux + Riven: el optimizador ordenaba candidatos con un comparador difuso no transitivo (tolerancia 1e-9), lo que hacía fallar el sort de Rust cuando había muchos daños casi empatados («user-provided comparison function does not correctly implement a total order»). Ahora la ordenación usa un orden total estricto (valor exacto descendente, NaN al final); las comparaciones de mejora conservan su tolerancia.",
+            "71 tests de core + 1 doctest + 17 unitarios de app + 13 de UI egui_kittest; binario Windows x64 y código fuente publicados en GitHub (MIT).",
+        ],
+    },
+    Entry {
         version: "1.3.3",
         date: "27 dic 2026",
         title: "Versión 1.3.3 — Exhaustiva ~40× más rápida y optimizador en paralelo",
